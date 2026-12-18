@@ -1,5 +1,3 @@
-const PRICE_COLUMN_PATTERN = /(price|close|open|high|low|avg|mean|adj)/i;
-
 export function formatShortDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -22,31 +20,22 @@ export function formatCompactNumber(value) {
   return num.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-export function formatAxisTick(value, key = '') {
+export function formatAxisTick(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return String(value ?? '');
-  const compact = formatCompactNumber(num);
-  if (PRICE_COLUMN_PATTERN.test(key) && !/volume|count|pct|percent|ratio/i.test(key)) {
-    return `$${compact}`;
-  }
-  return compact;
+  return formatCompactNumber(num);
 }
 
-export function formatTooltipValue(value, key = '') {
+export function formatTooltipValue(value) {
   const num = Number(value);
   if (!Number.isFinite(num)) return String(value ?? '—');
   const abs = Math.abs(num);
-  const formatted =
-    abs >= 1e6
-      ? formatCompactNumber(num)
-      : num.toLocaleString('en-US', {
-          minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
-          maximumFractionDigits: 2,
-        });
-  if (PRICE_COLUMN_PATTERN.test(key) && !/volume|count|pct|percent|ratio/i.test(key)) {
-    return `$${formatted}`;
-  }
-  return formatted;
+  return abs >= 1e6
+    ? formatCompactNumber(num)
+    : num.toLocaleString('en-US', {
+        minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+        maximumFractionDigits: 2,
+      });
 }
 
 export function formatRowCount(count) {

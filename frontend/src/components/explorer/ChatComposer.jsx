@@ -7,6 +7,7 @@ export default function ChatComposer({
   onChange,
   onSubmit,
   disabled = false,
+  tableName = '',
 }) {
   const textareaRef = useRef(null);
 
@@ -42,7 +43,11 @@ export default function ChatComposer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           disabled={disabled}
-          placeholder="Ask a question about S&P 500 prices..."
+          placeholder={
+            tableName
+              ? `Ask a question about ${tableName}...`
+              : 'Ask a question about your dataset...'
+          }
           className="max-h-[132px] min-h-[24px] flex-1 resize-none bg-transparent px-1 py-1 text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none disabled:opacity-50"
         />
         <Button

@@ -10,7 +10,11 @@ export default function SqlEditorPane({
   onRun,
   running = false,
   error = '',
+  tableName = '',
 }) {
+  const placeholder = tableName
+    ? `SELECT * FROM ${tableName} LIMIT 50`
+    : 'SELECT * FROM your_table LIMIT 50';
   const lines = Math.max(sql ? sql.split('\n').length : 0, 5);
   const lineNumbers = Array.from({ length: lines }, (_, i) => i + 1);
 
@@ -53,7 +57,7 @@ export default function SqlEditorPane({
           onChange={(e) => onChange(e.target.value)}
           rows={Math.min(lines, 12)}
           spellCheck={false}
-          placeholder="SELECT substr(date, 1, 7) AS month, ROUND(AVG(close), 2) AS avg_close FROM prices WHERE ticker = 'AAPL' GROUP BY month ORDER BY month LIMIT 60"
+          placeholder={placeholder}
           className="w-full resize-y bg-transparent p-3.5 font-mono text-[13px] leading-6 text-ink placeholder:text-ink-muted/45 focus:outline-none"
         />
       </div>

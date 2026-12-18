@@ -36,7 +36,11 @@ export default function ChatPanel({
       </div>
 
       {showSuggestions && (
-        <SuggestedPrompts onSelect={onSelectPrompt} disabled={loading} />
+        <SuggestedPrompts
+          schema={schema}
+          onSelect={onSelectPrompt}
+          disabled={loading}
+        />
       )}
 
       <ChatComposer
@@ -44,6 +48,7 @@ export default function ChatPanel({
         onChange={onInputChange}
         onSubmit={onSend}
         disabled={loading}
+        tableName={schema?.table}
       />
     </aside>
   );

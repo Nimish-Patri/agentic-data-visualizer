@@ -15,7 +15,7 @@ import EmptyState from '../components/ui/EmptyState';
 const INITIAL_MESSAGE = {
   role: 'assistant',
   content:
-    'Ask a question about historical S&P 500 prices to generate and execute a verified SQL query.',
+    'Ask a question about the loaded dataset to generate and execute a verified SQL query.',
 };
 
 export default function Explorer({ user, onSignOut }) {
@@ -274,6 +274,7 @@ export default function Explorer({ user, onSignOut }) {
               onRun={handleRunSql}
               running={sqlRunning}
               error={sqlError}
+              tableName={schema?.table}
             />
           )}
         </main>
