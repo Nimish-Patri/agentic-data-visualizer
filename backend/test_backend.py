@@ -370,6 +370,118 @@ class BackendTestCase(unittest.TestCase):
             remaining = conn.execute("SELECT COUNT(*) FROM dashboard_shares").fetchone()[0]
         self.assertEqual(remaining, 0)
 
+    def test_health_endpoint(self):
+        resp = self.client.get("/api/health")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"ok": True})
+
+    def test_all_chart_types_and_legacy_charts_migration(self):
+        legacy_db = Path(self.tmpdir.name) / "legacy_charts.db"
+        orig_path = config.APP_DB_PATH
+        try:
+            conn = sqlite3.connect(legacy_db)
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    google_sub TEXT UNIQUE NOT NULL,
+                    email TEXT NOT NULL,
+                    name TEXT,
+                    picture_url TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE dashboards (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    public_id TEXT UNIQUE NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE charts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    dashboard_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    chart_type TEXT NOT NULL CHECK(chart_type IN ('line', 'bar')),
+                    x_key TEXT NOT NULL,
+                    y_key TEXT NOT NULL,
+                    sql_query TEXT NOT NULL,
+                    explanation TEXT,
+                    data_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO users (google_sub, email, name, created_at)
+                    VALUES ('sub-mig', 'mig@example.com', 'Mig', '2026-01-01T00:00:00+00:00');
+                INSERT INTO dashboards (public_id, user_id, title, description, created_at)
+                    VALUES ('abcdefghijklmnop1234', 1, 'Mig Board', '', '2026-01-01T00:00:00+00:00');
+                INSERT INTO charts (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at)
+                    VALUES (1, 1, 'Old Line', 'line', 'date', 'close', 'SELECT 1', '', '[]', '2026-01-01T00:00:00+00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            config.APP_DB_PATH = legacy_db
+            db.init_app_db()
+
+            client = TestClient(main.app, cookies={"session": auth.create_session_token(1)})
+            board = client.get("/api/dashboards/abcdefghijklmnop1234")
+            self.assertEqual(board.status_code, 200)
+            self.assertEqual(len(board.json()["charts"]), 1)
+            self.assertEqual(board.json()["charts"][0]["title"], "Old Line")
+
+            for chart_type in config.ALLOWED_CHART_TYPES:
+                with self.subTest(chart_type=chart_type):
+                    resp = client.post(
+                        "/api/dashboards/abcdefghijklmnop1234/charts",
+                        json={
+                            "title": f"Chart {chart_type}",
+                            "chart_type": chart_type,
+                            "x_key": "date",
+                            "y_key": "close",
+                            "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                            "explanation": "",
+                            "data": [{"date": "2017-01-01", "close": 100.0}],
+                        },
+                    )
+                    self.assertEqual(resp.status_code, 201)
+                    self.assertEqual(resp.json()["chart_type"], chart_type)
+
+            invalid = client.post(
+                "/api/dashboards/abcdefghijklmnop1234/charts",
+                json={
+                    "title": "Bad",
+                    "chart_type": "radar",
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT 1",
+                    "data": [],
+                },
+            )
+            self.assertEqual(invalid.status_code, 422)
+        finally:
+            config.APP_DB_PATH = orig_path
+
+    def test_spa_serving_and_api_404(self):
+        from fastapi import FastAPI
+
+        static_dir = Path(self.tmpdir.name) / "static"
+        assets_dir = static_dir / "assets"
+        assets_dir.mkdir(parents=True)
+        (static_dir / "index.html").write_text("<html>SPA</html>", encoding="utf-8")
+        (assets_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+        spa_app = FastAPI()
+        main._mount_frontend_spa(spa_app, static_dir)
+        spa_client = TestClient(spa_app)
+
+        self.assertEqual(spa_client.get("/dashboards/abc123").text, "<html>SPA</html>")
+        self.assertEqual(spa_client.get("/assets/app.js").text, "console.log('ok');")
+        self.assertEqual(spa_client.get("/api/does-not-exist").status_code, 404)
+        self.assertEqual(spa_client.get("/../../etc/passwd").status_code, 200)
+        self.assertEqual(spa_client.get("/../../etc/passwd").text, "<html>SPA</html>")
+
 
 if __name__ == "__main__":
     unittest.main()

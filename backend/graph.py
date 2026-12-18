@@ -1,10 +1,10 @@
 import json
 import sqlite3
-from typing import Any, Literal
+from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 from openai import OpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from typing_extensions import TypedDict
 
 import config
@@ -13,7 +13,7 @@ import db
 
 class DraftResponse(BaseModel):
     sql_query: str = ""
-    chart_type: Literal["line", "bar"] = "line"
+    chart_type: config.ChartType = "line"
     x_key: str = ""
     y_key: str = ""
     title: str = ""
@@ -73,9 +73,18 @@ def draft_sql(state: GraphState) -> dict[str, Any]:
         messages=messages,
     )
     raw = completion.choices[0].message.content or "{}"
-    parsed = DraftResponse.model_validate(json.loads(raw))
+    try:
+        parsed = DraftResponse.model_validate(json.loads(raw))
+    except (json.JSONDecodeError, ValidationError) as exc:
+        return {
+            "sql_query": "",
+            "sql_error": f"Model returned invalid JSON response: {exc}",
+            "attempts": state.get("attempts", 0) + 1,
+            "cannot_answer": False,
+        }
     return {
         "sql_query": parsed.sql_query.strip(),
+        "sql_error": "",
         "chart_type": parsed.chart_type,
         "x_key": parsed.x_key.strip(),
         "y_key": parsed.y_key.strip(),
@@ -86,8 +95,10 @@ def draft_sql(state: GraphState) -> dict[str, Any]:
 
 
 def exec_sql(state: GraphState) -> dict[str, Any]:
-    if state.get("cannot_answer") or not state.get("sql_query"):
+    if state.get("cannot_answer"):
         return {"sql_error": "", "rows": [], "columns": [], "truncated": False}
+    if state.get("sql_error") or not state.get("sql_query"):
+        return {"rows": [], "columns": [], "truncated": False}
 
     try:
         result = db.run_readonly_sql(state["sql_query"])

@@ -39,11 +39,11 @@ export default function ChartCard({
         <ChartToolbar
           chartType={activeType}
           onChangeType={setViewType}
-          onRefresh={() => onRefresh(chart.id)}
+          onRefresh={onRefresh ? () => onRefresh(chart.id) : undefined}
           refreshing={refreshing}
           sqlOpen={sqlOpen}
           onToggleSql={() => setSqlOpen((prev) => !prev)}
-          onDelete={() => onDelete(chart.id)}
+          onDelete={onDelete ? () => onDelete(chart.id) : undefined}
           deleting={deleting}
         />
       </div>

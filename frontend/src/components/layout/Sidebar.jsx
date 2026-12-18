@@ -7,7 +7,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Settings,
   X,
 } from 'lucide-react';
 import { dashboardPath, ROUTES } from '../../lib/routes';
@@ -188,15 +187,6 @@ function SidebarContent({
               </span>
             )}
           </div>
-
-          <button
-            type="button"
-            title={collapsed ? 'Settings' : undefined}
-            className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-line hover:bg-surface-raised hover:text-ink`}
-          >
-            <Settings className="h-5 w-5 shrink-0" />
-            {!collapsed && <span>Settings</span>}
-          </button>
 
           {onSignOut && (
             <button

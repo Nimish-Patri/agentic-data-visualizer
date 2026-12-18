@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 import re
 import sqlite3
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 import auth
@@ -63,7 +65,7 @@ def _require_chart_owner(user_id: int, chart_id: int) -> None:
 
 class ChartCreateInput(BaseModel):
     title: str
-    chart_type: Literal["line", "bar"]
+    chart_type: config.ChartType
     x_key: str
     y_key: str
     sql_query: str
@@ -82,6 +84,11 @@ class ChatRequest(BaseModel):
 
 class QueryRequest(BaseModel):
     sql_query: str
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
 
 
 @app.get("/api/schema")
@@ -293,6 +300,28 @@ def run_query(payload: QueryRequest, _user: dict = Depends(auth.get_current_user
         return db.run_readonly_sql(payload.sql_query)
     except (ValueError, RuntimeError, sqlite3.Error) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _mount_frontend_spa(application: FastAPI, static_dir: Path | None) -> None:
+    if not static_dir or not static_dir.is_dir():
+        return
+    resolved_root = static_dir.resolve()
+    index_file = resolved_root / "index.html"
+    if not index_file.is_file():
+        return
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        if full_path:
+            candidate = (resolved_root / full_path).resolve()
+            if candidate.is_relative_to(resolved_root) and candidate.is_file():
+                return FileResponse(candidate)
+        return FileResponse(index_file)
+
+
+_mount_frontend_spa(app, config.STATIC_DIR)
 
 
 if __name__ == "__main__":
