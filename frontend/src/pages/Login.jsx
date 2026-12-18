@@ -1,4 +1,6 @@
+import { useSearchParams } from 'react-router';
 import { Database, LineChart, ShieldCheck } from 'lucide-react';
+import { googleLoginUrl } from '../lib/routes';
 import BrandMark from '../components/layout/BrandMark';
 import ThemeToggle from '../components/layout/ThemeToggle';
 import HeroBackground from '../components/layout/HeroBackground';
@@ -45,6 +47,9 @@ const HIGHLIGHTS = [
 ];
 
 export default function Login() {
+  const [searchParams] = useSearchParams();
+  const signInHref = googleLoginUrl(searchParams.get('next'));
+
   return (
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-canvas text-ink">
       <HeroBackground />
@@ -83,7 +88,7 @@ export default function Login() {
           style={{ animationDelay: '150ms' }}
         >
           <a
-            href="/api/auth/google/login"
+            href={signInHref}
             className="fb-interactive inline-flex h-13 items-center justify-center gap-3 rounded-xl bg-ink px-7 text-base font-semibold text-canvas shadow-lg hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
           >
             <GoogleIcon />

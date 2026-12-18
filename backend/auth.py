@@ -40,8 +40,24 @@ def get_current_user(session: str | None = Cookie(default=None)) -> dict:
     return user
 
 
+def sanitize_next_path(raw: str | None) -> str | None:
+    """Allow only safe same-origin relative paths for post-login redirects."""
+    if not raw or not isinstance(raw, str):
+        return None
+    if len(raw) > 512:
+        return None
+    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return None
+    path_only = raw.split("?", 1)[0].split("#", 1)[0]
+    if path_only in ("/login", "/api") or path_only.startswith("/api/"):
+        return None
+    return raw
+
+
 @router.get("/google/login")
-def google_login():
+def google_login(next: str | None = None):
     if not config.GOOGLE_CLIENT_ID or not config.GOOGLE_CLIENT_SECRET:
         raise HTTPException(status_code=500, detail="Google OAuth is not configured.")
     state = secrets.token_urlsafe(32)
@@ -64,6 +80,19 @@ def google_login():
         secure=config.COOKIE_SECURE,
         path="/",
     )
+    safe_next = sanitize_next_path(next)
+    if safe_next:
+        response.set_cookie(
+            key="oauth_next",
+            value=safe_next,
+            max_age=300,
+            httponly=True,
+            samesite="lax",
+            secure=config.COOKIE_SECURE,
+            path="/",
+        )
+    else:
+        response.delete_cookie(key="oauth_next", path="/")
     return response
 
 
@@ -72,6 +101,7 @@ async def google_callback(
     code: str | None = None,
     state: str | None = None,
     oauth_state: str | None = Cookie(default=None),
+    oauth_next: str | None = Cookie(default=None),
 ):
     if not code or not state or not oauth_state or not hmac.compare_digest(state, oauth_state):
         raise HTTPException(status_code=400, detail="Invalid OAuth state or missing code.")
@@ -114,8 +144,11 @@ async def google_callback(
     )
     token = create_session_token(user["id"])
 
-    response = RedirectResponse(url=config.FRONTEND_URL, status_code=302)
+    safe_next = sanitize_next_path(oauth_next)
+    redirect_target = f"{config.FRONTEND_URL}{safe_next}" if safe_next else config.FRONTEND_URL
+    response = RedirectResponse(url=redirect_target, status_code=302)
     response.delete_cookie(key="oauth_state", path="/")
+    response.delete_cookie(key="oauth_next", path="/")
     response.set_cookie(
         key="session",
         value=token,

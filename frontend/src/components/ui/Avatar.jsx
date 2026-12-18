@@ -3,7 +3,7 @@ import { getInitials } from '../../lib/format';
 export default function Avatar({ user, size = 'md', className = '' }) {
   const dim = size === 'sm' ? 'h-8 w-8 text-xs' : 'h-9 w-9 text-xs';
   const label = user?.name || user?.email || '';
-  const picture = user?.picture || user?.avatar_url || '';
+  const picture = user?.picture_url || user?.picture || user?.avatar_url || '';
 
   if (picture) {
     return (

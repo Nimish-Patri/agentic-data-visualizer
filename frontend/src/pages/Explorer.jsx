@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
-import { Code, LineChart, Save } from 'lucide-react';
-import { getSchema, runQuery, saveChart, sendChat } from '../api';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Code, Eye, LineChart, Save } from 'lucide-react';
+import { getDashboard, getSchema, runQuery, saveChart, sendChat } from '../api';
+import { dashboardPath, ROUTES } from '../lib/routes';
 import { pickChartKeys } from '../lib/format';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import ChatPanel from '../components/explorer/ChatPanel';
@@ -9,6 +10,7 @@ import PreviewPanel from '../components/explorer/PreviewPanel';
 import SqlEditorPane from '../components/explorer/SqlEditorPane';
 import ChartTypeSelect from '../components/charts/ChartTypeSelect';
 import Button from '../components/ui/Button';
+import EmptyState from '../components/ui/EmptyState';
 
 const INITIAL_MESSAGE = {
   role: 'assistant',
@@ -21,7 +23,11 @@ export default function Explorer({ user, onSignOut }) {
   const navigate = useNavigate();
 
   const [schema, setSchema] = useState(null);
+  const [board, setBoard] = useState(null);
+  const [loadedBoardId, setLoadedBoardId] = useState(null);
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
+  const boardLoading = loadedBoardId !== dashboardId;
+  const activeBoard = boardLoading ? null : board;
   const [input, setInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
@@ -42,6 +48,17 @@ export default function Explorer({ user, onSignOut }) {
 
   useEffect(() => {
     let active = true;
+    getDashboard(dashboardId)
+      .then((data) => {
+        if (!active) return;
+        setBoard(data);
+        setLoadedBoardId(dashboardId);
+      })
+      .catch(() => {
+        if (!active) return;
+        setBoard(null);
+        setLoadedBoardId(dashboardId);
+      });
     getSchema()
       .then((data) => {
         if (active) setSchema(data);
@@ -50,7 +67,7 @@ export default function Explorer({ user, onSignOut }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [dashboardId]);
 
   async function submitPrompt(text) {
     const content = text.trim();
@@ -120,7 +137,7 @@ export default function Explorer({ user, onSignOut }) {
         explanation,
         data: rows,
       });
-      navigate(`/d/${dashboardId}`);
+      navigate(dashboardPath(dashboardId));
     } catch (err) {
       setSaveError(err.message);
       setSaving(false);
@@ -129,14 +146,48 @@ export default function Explorer({ user, onSignOut }) {
 
   const canSave = rows.length > 0 && Boolean(title.trim()) && Boolean(sqlText.trim()) && !saving;
 
+  if (!boardLoading && (!activeBoard || activeBoard.is_owner === false)) {
+    const isShared = Boolean(activeBoard && activeBoard.is_owner === false);
+    return (
+      <WorkspaceLayout
+        user={user}
+        onSignOut={onSignOut}
+        breadcrumbs={[
+          { label: 'Dashboards', to: ROUTES.dashboards },
+          { label: activeBoard ? activeBoard.title : 'Board', to: activeBoard ? dashboardPath(dashboardId) : ROUTES.dashboards },
+          { label: 'Add visual' },
+        ]}
+      >
+        <main className="mx-auto w-full max-w-4xl px-5 py-12 sm:px-8">
+          <EmptyState
+            icon={isShared ? Eye : LineChart}
+            title={isShared ? 'View-only dashboard' : 'Dashboard not found'}
+            description={
+              isShared
+                ? 'Only the owner can add or edit visuals on this dashboard.'
+                : 'This board may have been deleted or you do not have access to it.'
+            }
+            action={
+              <Link to={isShared ? dashboardPath(dashboardId) : ROUTES.dashboards}>
+                <Button variant="secondary" size="md">
+                  {isShared ? 'Back to dashboard' : 'Back to dashboards'}
+                </Button>
+              </Link>
+            }
+          />
+        </main>
+      </WorkspaceLayout>
+    );
+  }
+
   return (
     <WorkspaceLayout
       user={user}
       onSignOut={onSignOut}
       fullHeight
       breadcrumbs={[
-        { label: 'Dashboards', to: '/' },
-        { label: 'Board', to: `/d/${dashboardId}` },
+        { label: 'Dashboards', to: ROUTES.dashboards },
+        { label: activeBoard ? activeBoard.title : 'Board', to: dashboardPath(dashboardId) },
         { label: 'Add visual' },
       ]}
     >

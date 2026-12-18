@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { createDashboard, listDashboards } from '../../api';
-import { setDashboardDescription } from '../../lib/dashboardMeta';
+import { dashboardPath } from '../../lib/routes';
 import AppShell from './AppShell';
 import MenuBar from './MenuBar';
 import Sidebar from './Sidebar';
@@ -64,16 +64,13 @@ export default function WorkspaceLayout({
   async function handleCreateSubmit(title, description) {
     setCreating(true);
     try {
-      const created = await createDashboard(title);
-      if (description) {
-        setDashboardDescription(created.id, description);
-      }
+      const created = await createDashboard(title, description);
       setCreateOpen(false);
       if (onDashboardCreated) {
-        onDashboardCreated(created, description);
+        onDashboardCreated(created);
       } else {
         setFetchedDashboards((prev) => [created, ...prev]);
-        navigate(`/d/${created.id}`);
+        navigate(dashboardPath(created.id));
       }
     } finally {
       setCreating(false);

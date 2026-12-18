@@ -1,6 +1,6 @@
-import { Link, useLocation } from 'react-router';
+import { Link, matchPath, useLocation } from 'react-router';
 import {
-  BarChart3,
+  Eye,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -10,6 +10,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import { dashboardPath, ROUTES } from '../../lib/routes';
 import Avatar from '../ui/Avatar';
 
 const ROW_BASE =
@@ -71,10 +72,11 @@ function SidebarContent({
   isMobile = false,
 }) {
   const { pathname } = useLocation();
-  const isHome = pathname === '/';
-  const boardMatch = pathname.match(/^\/d\/([^/]+)/);
-  const activeBoardId = boardMatch ? boardMatch[1] : null;
-  const isAddRoute = /^\/d\/[^/]+\/add$/.test(pathname);
+  const isHome = Boolean(matchPath({ path: ROUTES.dashboards, end: true }, pathname));
+  const addMatch = matchPath({ path: ROUTES.dashboardAdd, end: true }, pathname);
+  const boardMatch = addMatch || matchPath({ path: ROUTES.dashboard, end: true }, pathname);
+  const activeBoardId = boardMatch?.params?.dashboardId || null;
+  const isAddRoute = Boolean(addMatch);
   const displayName = user?.name || user?.email || 'Account';
 
   return (
@@ -112,7 +114,7 @@ function SidebarContent({
         <div className="space-y-1">
           <SectionHeader label="Workspace" collapsed={collapsed} />
           <SidebarLink
-            to="/"
+            to={ROUTES.dashboards}
             icon={LayoutGrid}
             label="All Dashboards"
             active={isHome}
@@ -120,16 +122,6 @@ function SidebarContent({
             badge={dashboards.length}
             onNavigate={onCloseMobile}
           />
-          {activeBoardId && (
-            <SidebarLink
-              to={`/d/${activeBoardId}/add`}
-              icon={BarChart3}
-              label="Add Visual"
-              active={isAddRoute}
-              collapsed={collapsed}
-              onNavigate={onCloseMobile}
-            />
-          )}
         </div>
 
         <div className="space-y-1">
@@ -149,8 +141,8 @@ function SidebarContent({
             dashboards.map((board) => (
               <SidebarLink
                 key={board.id}
-                to={`/d/${board.id}`}
-                icon={LayoutDashboard}
+                to={dashboardPath(board.id)}
+                icon={board.is_owner === false ? Eye : LayoutDashboard}
                 label={board.title}
                 active={String(board.id) === String(activeBoardId) && !isAddRoute}
                 collapsed={collapsed}

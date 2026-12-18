@@ -1,11 +1,38 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import {
+  BrowserRouter,
+  Navigate,
+  Outlet,
+  Route,
+  Routes,
+  useLocation,
+  useSearchParams,
+} from 'react-router';
 import { getMe, logout } from './api';
+import { loginPath, ROUTES, sanitizeNextPath } from './lib/routes';
 import BrandMark from './components/layout/BrandMark';
 import Login from './pages/Login';
 import Dashboards from './pages/Dashboards';
 import Dashboard from './pages/Dashboard';
 import Explorer from './pages/Explorer';
+import NotFound from './pages/NotFound';
+
+function RequireAuth({ user }) {
+  const location = useLocation();
+  if (!user) {
+    return <Navigate to={loginPath(`${location.pathname}${location.search}`)} replace />;
+  }
+  return <Outlet />;
+}
+
+function LoginRoute({ user }) {
+  const [searchParams] = useSearchParams();
+  if (user) {
+    const safeNext = sanitizeNextPath(searchParams.get('next')) || ROUTES.dashboards;
+    return <Navigate to={safeNext} replace />;
+  }
+  return <Login />;
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -47,41 +74,24 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route
-          path="/login"
-          element={user ? <Navigate to="/" replace /> : <Login />}
-        />
-        <Route
-          path="/"
-          element={
-            user ? (
-              <Dashboards user={user} onSignOut={handleSignOut} />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
-        <Route
-          path="/d/:dashboardId"
-          element={
-            user ? (
-              <Dashboard user={user} onSignOut={handleSignOut} />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
-        <Route
-          path="/d/:dashboardId/add"
-          element={
-            user ? (
-              <Explorer user={user} onSignOut={handleSignOut} />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
-        <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
+        <Route path={ROUTES.login} element={<LoginRoute user={user} />} />
+
+        <Route element={<RequireAuth user={user} />}>
+          <Route path={ROUTES.root} element={<Navigate to={ROUTES.dashboards} replace />} />
+          <Route
+            path={ROUTES.dashboards}
+            element={<Dashboards user={user} onSignOut={handleSignOut} />}
+          />
+          <Route
+            path={ROUTES.dashboard}
+            element={<Dashboard user={user} onSignOut={handleSignOut} />}
+          />
+          <Route
+            path={ROUTES.dashboardAdd}
+            element={<Explorer user={user} onSignOut={handleSignOut} />}
+          />
+          <Route path="*" element={<NotFound user={user} onSignOut={handleSignOut} />} />
+        </Route>
       </Routes>
     </BrowserRouter>
   );

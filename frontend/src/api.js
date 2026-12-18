@@ -44,10 +44,10 @@ export function listDashboards() {
   return request('/api/dashboards');
 }
 
-export function createDashboard(title) {
+export function createDashboard(title, description = '') {
   return request('/api/dashboards', {
     method: 'POST',
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, description }),
   });
 }
 
@@ -55,15 +55,36 @@ export function getDashboard(dashboardId) {
   return request(`/api/dashboards/${dashboardId}`);
 }
 
-export function renameDashboard(dashboardId, title) {
+export function renameDashboard(dashboardId, title, description) {
+  const payload = { title };
+  if (description !== undefined) {
+    payload.description = description;
+  }
   return request(`/api/dashboards/${dashboardId}`, {
     method: 'PATCH',
-    body: JSON.stringify({ title }),
+    body: JSON.stringify(payload),
   });
 }
 
 export function deleteDashboard(dashboardId) {
   return request(`/api/dashboards/${dashboardId}`, { method: 'DELETE' });
+}
+
+export function getDashboardShares(dashboardId) {
+  return request(`/api/dashboards/${dashboardId}/shares`);
+}
+
+export function shareDashboard(dashboardId, email) {
+  return request(`/api/dashboards/${dashboardId}/shares`, {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function unshareDashboard(dashboardId, userId) {
+  return request(`/api/dashboards/${dashboardId}/shares/${userId}`, {
+    method: 'DELETE',
+  });
 }
 
 export function saveChart(dashboardId, chart) {

@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { ChevronRight, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ROUTES } from '../../lib/routes';
 import BrandMark from './BrandMark';
 import ThemeToggle from './ThemeToggle';
 import UserMenu from './UserMenu';
@@ -42,7 +43,7 @@ export default function MenuBar({
             </button>
 
             <Link
-              to="/"
+              to={ROUTES.dashboards}
               className="inline-flex shrink-0 items-center rounded-lg py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
             >
               <BrandMark />

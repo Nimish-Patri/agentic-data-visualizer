@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import re
 import sqlite3
 from typing import Any, Literal
 
@@ -34,6 +35,30 @@ app.include_router(auth.router)
 
 class DashboardInput(BaseModel):
     title: str
+    description: str | None = None
+
+
+class ShareInput(BaseModel):
+    email: str
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _require_dashboard_owner(user_id: int, dashboard_id: str, detail: str = "Only the dashboard owner can edit this dashboard.") -> None:
+    access = db.get_dashboard_access(user_id, dashboard_id)
+    if access is None:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    if access != "owner":
+        raise HTTPException(status_code=403, detail=detail)
+
+
+def _require_chart_owner(user_id: int, chart_id: int) -> None:
+    access = db.get_chart_access(user_id, chart_id)
+    if access is None:
+        raise HTTPException(status_code=404, detail="Chart not found.")
+    if access != "owner":
+        raise HTTPException(status_code=403, detail="Only the dashboard owner can edit this chart.")
 
 
 class ChartCreateInput(BaseModel):
@@ -74,11 +99,11 @@ def create_dashboard(payload: DashboardInput, user: dict = Depends(auth.get_curr
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Dashboard title is required.")
-    return db.create_dashboard(user["id"], title)
+    return db.create_dashboard(user["id"], title, payload.description or "")
 
 
 @app.get("/api/dashboards/{dashboard_id}")
-def get_dashboard(dashboard_id: int, user: dict = Depends(auth.get_current_user)):
+def get_dashboard(dashboard_id: str, user: dict = Depends(auth.get_current_user)):
     dashboard = db.get_dashboard_with_charts(user["id"], dashboard_id)
     if not dashboard:
         raise HTTPException(status_code=404, detail="Dashboard not found.")
@@ -87,38 +112,89 @@ def get_dashboard(dashboard_id: int, user: dict = Depends(auth.get_current_user)
 
 @app.patch("/api/dashboards/{dashboard_id}")
 def rename_dashboard(
-    dashboard_id: int,
+    dashboard_id: str,
     payload: DashboardInput,
     user: dict = Depends(auth.get_current_user),
 ):
+    _require_dashboard_owner(user["id"], dashboard_id)
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Dashboard title is required.")
-    updated = db.rename_dashboard(user["id"], dashboard_id, title)
+    updated = db.rename_dashboard(user["id"], dashboard_id, title, payload.description)
     if not updated:
         raise HTTPException(status_code=404, detail="Dashboard not found.")
     return updated
 
 
 @app.delete("/api/dashboards/{dashboard_id}")
-def delete_dashboard(dashboard_id: int, user: dict = Depends(auth.get_current_user)):
+def delete_dashboard(dashboard_id: str, user: dict = Depends(auth.get_current_user)):
+    _require_dashboard_owner(user["id"], dashboard_id, "Only the dashboard owner can delete this dashboard.")
     if not db.delete_dashboard(user["id"], dashboard_id):
         raise HTTPException(status_code=404, detail="Dashboard not found.")
     return {"ok": True}
 
 
+@app.get("/api/dashboards/{dashboard_id}/shares")
+def list_shares(dashboard_id: str, user: dict = Depends(auth.get_current_user)):
+    _require_dashboard_owner(user["id"], dashboard_id, "Only the dashboard owner can manage sharing.")
+    shares = db.list_dashboard_shares(user["id"], dashboard_id)
+    if shares is None:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return shares
+
+
+@app.post("/api/dashboards/{dashboard_id}/shares", status_code=201)
+def create_share(
+    dashboard_id: str,
+    payload: ShareInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    _require_dashboard_owner(user["id"], dashboard_id, "Only the dashboard owner can share this dashboard.")
+    email = payload.email.strip().lower()
+    if not _EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    if email == (user.get("email") or "").strip().lower():
+        raise HTTPException(status_code=400, detail="You already own this dashboard.")
+    recipient = db.get_user_by_email(email)
+    if not recipient:
+        raise HTTPException(
+            status_code=404,
+            detail="No account found for that email. They must sign in at least once first.",
+        )
+    try:
+        share = db.add_dashboard_share(user["id"], dashboard_id, recipient["id"])
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Dashboard is already shared with this user.")
+    if not share:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return share
+
+
+@app.delete("/api/dashboards/{dashboard_id}/shares/{shared_user_id}")
+def delete_share(
+    dashboard_id: str,
+    shared_user_id: int,
+    user: dict = Depends(auth.get_current_user),
+):
+    _require_dashboard_owner(user["id"], dashboard_id, "Only the dashboard owner can manage sharing.")
+    if not db.remove_dashboard_share(user["id"], dashboard_id, shared_user_id):
+        raise HTTPException(status_code=404, detail="Share not found.")
+    return {"ok": True}
+
+
 @app.post("/api/dashboards/{dashboard_id}/charts", status_code=201)
 def create_chart(
-    dashboard_id: int,
+    dashboard_id: str,
     payload: ChartCreateInput,
     user: dict = Depends(auth.get_current_user),
 ):
+    _require_dashboard_owner(user["id"], dashboard_id)
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Chart title is required.")
     chart = db.create_chart(
         user_id=user["id"],
-        dashboard_id=dashboard_id,
+        public_id=dashboard_id,
         title=title,
         chart_type=payload.chart_type,
         x_key=payload.x_key,
@@ -134,6 +210,7 @@ def create_chart(
 
 @app.delete("/api/charts/{chart_id}")
 def delete_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
+    _require_chart_owner(user["id"], chart_id)
     if not db.delete_chart(user["id"], chart_id):
         raise HTTPException(status_code=404, detail="Chart not found.")
     return {"ok": True}
@@ -141,6 +218,7 @@ def delete_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
 
 @app.post("/api/charts/{chart_id}/refresh")
 def refresh_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
+    _require_chart_owner(user["id"], chart_id)
     chart = db.get_chart(user["id"], chart_id)
     if not chart:
         raise HTTPException(status_code=404, detail="Chart not found.")
