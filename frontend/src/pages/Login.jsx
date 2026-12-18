@@ -60,7 +60,14 @@ export default function Login() {
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-6 pb-20 pt-8 text-center sm:px-10">
-        <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface/75 px-4 py-1.5 font-mono text-xs font-medium tracking-wide text-accent backdrop-blur-sm animate-fade-up">
+        <div className="mb-6 flex items-center justify-center animate-fade-up">
+          <BrandMark size="xl" showWordmark={false} />
+        </div>
+
+        <div
+          className="mb-7 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface/75 px-4 py-1.5 font-mono text-xs font-medium tracking-wide text-accent backdrop-blur-sm animate-fade-up"
+          style={{ animationDelay: '30ms' }}
+        >
           <span className="h-2 w-2 rounded-full bg-accent" />
           S&amp;P 500 SQL Analytics Workspace
         </div>

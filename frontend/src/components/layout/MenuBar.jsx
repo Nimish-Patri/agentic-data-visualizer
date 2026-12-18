@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { ChevronRight, Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronRight, Menu } from 'lucide-react';
 import { ROUTES } from '../../lib/routes';
 import BrandMark from './BrandMark';
 import ThemeToggle from './ThemeToggle';
@@ -10,8 +10,6 @@ export default function MenuBar({
   actions,
   user,
   onSignOut,
-  sidebarCollapsed = false,
-  onToggleSidebar,
   onOpenMobileSidebar,
 }) {
   return (
@@ -26,20 +24,6 @@ export default function MenuBar({
               className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface-raised text-ink transition-colors hover:border-line-strong lg:hidden"
             >
               <Menu className="h-5 w-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface-raised text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 lg:inline-flex"
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="h-5 w-5" />
-              ) : (
-                <PanelLeftClose className="h-5 w-5" />
-              )}
             </button>
 
             <Link
