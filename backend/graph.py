@@ -1,103 +1,140 @@
-import os
-import pandas as pd
-from typing import Annotated, List, Dict, Any, Literal
-from pydantic import BaseModel, Field
+import json
+import sqlite3
+from typing import Any, Literal
+
+from langgraph.graph import END, START, StateGraph
+from openai import OpenAI
+from pydantic import BaseModel
 from typing_extensions import TypedDict
 
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
-from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
+import config
+import db
 
-# 1. Define the exact JSON shape the frontend chart component needs
-class ChartDataPoint(BaseModel):
-    name: str = Field(description="The X-axis label (e.g., the date or ticker Name)")
-    value: float = Field(description="The Y-axis numerical value")
 
-class ChartStructure(BaseModel):
-    chart_type: Literal["line", "bar"] = Field(description="The type of chart to display")
-    title: str = Field(description="A clean title for the chart based on the request")
-    data: List[ChartDataPoint] = Field(description="The structured rows of coordinates for Recharts")
-    explanation: str = Field(description="A brief text summary explaining what the data shows")
+class DraftResponse(BaseModel):
+    sql_query: str = ""
+    chart_type: Literal["line", "bar"] = "line"
+    x_key: str = ""
+    y_key: str = ""
+    title: str = ""
+    explanation: str = ""
+    cannot_answer: bool = False
 
-# 2. Define the LangGraph State
-class DashboardState(TypedDict):
-    messages: Annotated[list[BaseMessage], add_messages]
-    chart_config: Dict[str, Any]
 
-# Load dataset once globally into memory to inspect columns/data quickly
-CSV_PATH = os.path.join(os.path.dirname(__file__), "sp500_5yr.csv")
+class GraphState(TypedDict):
+    messages: list[dict[str, str]]
+    attempts: int
+    sql_query: str
+    sql_error: str
+    chart_type: str
+    x_key: str
+    y_key: str
+    title: str
+    explanation: str
+    rows: list[dict[str, Any]]
+    columns: list[str]
+    truncated: bool
+    cannot_answer: bool
 
-# Load the system prompt template from an external file for better maintainability
-PROMPT_PATH = os.path.join(os.path.dirname(__file__), "prompt.md")
 
-def load_system_prompt(data_context: str) -> str:
-    with open(PROMPT_PATH, "r", encoding="utf-8") as f:
-        template = f.read()
+def _build_system_prompt() -> str:
+    instructions = config.PROMPT_PATH.read_text(encoding="utf-8")
+    summary = db.get_market_summary()
+    schema_text = json.dumps(summary, indent=2)
+    return f"{instructions}\n\nDatabase summary:\n{schema_text}"
 
-    return template.format(data_context=data_context)
 
-def llm_chart_node(state: DashboardState) -> Dict[str, Any]:
-    """
-    Reads the user's request, inspects the CSV data, and forces the LLM 
-    to output structured JSON for the frontend.
-    """
-    # Load data rows safely
-    try:
-        df = pd.read_csv(CSV_PATH)
-        # Give the LLM a tiny slice sample of the data so it understands what's inside
-        data_context = f"""
-        You have access to an S&P 500 dataset with columns: {list(df.columns)}.
-        Unique Ticker Names in dataset: {df['Name'].unique().tolist()}
-        Total rows: {len(df)}
-        Sample Data:
-        {df.head(5).to_string()}
-        """
-    except Exception as e:
-        data_context = f"Error reading CSV file path: {str(e)}"
+def draft_sql(state: GraphState) -> dict[str, Any]:
+    if not config.LLM_API_KEY:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
 
-    # System rules to guide the LLM's structural framing
-    system_prompt = load_system_prompt(data_context)
-
-    # Initialize the LLM structured output engine
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
-    structured_llm = llm.with_structured_output(ChartStructure)
-
-    # Compile message stream including history
-    full_messages = [{"role": "system", "content": system_prompt}]
+    client = OpenAI(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
+    messages: list[dict[str, str]] = [{"role": "system", "content": _build_system_prompt()}]
     for msg in state["messages"]:
-        if isinstance(msg, HumanMessage):
-            full_messages.append({"role": "user", "content": msg.content})
-        elif isinstance(msg, AIMessage):
-            full_messages.append({"role": "assistant", "content": msg.content})
+        if msg.get("role") in ("user", "assistant"):
+            messages.append({"role": msg["role"], "content": msg.get("content", "")})
 
-    # Invoke LLM
-    try:
-        response: ChartStructure = structured_llm.invoke(full_messages)
-        chart_json = response.model_dump()
-    except Exception as e:
-        # Fallback dictionary structure if structural synthesis errors out
-        chart_json = {
-            "chart_type": "line",
-            "title": "Error Processing Request",
-            "data": [],
-            "explanation": f"I hit an error parsing that request: {str(e)}"
-        }
+    if state.get("sql_error"):
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    f"Your previous SQL query failed:\n{state.get('sql_query', '')}\n\n"
+                    f"SQLite error: {state['sql_error']}\n"
+                    "Fix the query and return the corrected JSON object."
+                ),
+            }
+        )
 
-    # Package output text to keep track of the conversation sequence natively
-    ai_message = AIMessage(content=chart_json["explanation"])
-
+    completion = client.chat.completions.create(
+        model=config.LLM_MODEL,
+        temperature=0.1,
+        response_format={"type": "json_object"},
+        messages=messages,
+    )
+    raw = completion.choices[0].message.content or "{}"
+    parsed = DraftResponse.model_validate(json.loads(raw))
     return {
-        "messages": [ai_message],
-        "chart_config": chart_json
+        "sql_query": parsed.sql_query.strip(),
+        "chart_type": parsed.chart_type,
+        "x_key": parsed.x_key.strip(),
+        "y_key": parsed.y_key.strip(),
+        "title": parsed.title.strip(),
+        "explanation": parsed.explanation.strip(),
+        "cannot_answer": parsed.cannot_answer,
     }
 
-# 3. Build and Compile the State Graph
-workflow = StateGraph(DashboardState)
-workflow.add_node("analyst_node", llm_chart_node)
 
-workflow.add_edge(START, "analyst_node")
-workflow.add_edge("analyst_node", END)
+def exec_sql(state: GraphState) -> dict[str, Any]:
+    if state.get("cannot_answer") or not state.get("sql_query"):
+        return {"sql_error": "", "rows": [], "columns": [], "truncated": False}
 
-# Export compiled engine
+    try:
+        result = db.run_readonly_sql(state["sql_query"])
+    except (ValueError, RuntimeError, sqlite3.Error) as exc:
+        return {
+            "sql_error": str(exc),
+            "attempts": state.get("attempts", 0) + 1,
+            "rows": [],
+            "columns": [],
+            "truncated": False,
+        }
+
+    columns = result["columns"]
+    rows = result["rows"]
+    x_key = state.get("x_key", "")
+    y_key = state.get("y_key", "")
+
+    if columns and x_key not in columns:
+        x_key = columns[0]
+    if columns and y_key not in columns:
+        numeric_col = next(
+            (c for c in columns if rows and isinstance(rows[0].get(c), (int, float))),
+            columns[-1],
+        )
+        y_key = numeric_col
+
+    return {
+        "sql_error": "",
+        "rows": rows,
+        "columns": columns,
+        "truncated": result["truncated"],
+        "x_key": x_key,
+        "y_key": y_key,
+    }
+
+
+def _route_after_exec(state: GraphState) -> str:
+    if state.get("sql_error") and state.get("attempts", 0) < 3:
+        return "draft_sql"
+    return END
+
+
+workflow = StateGraph(GraphState)
+workflow.add_node("draft_sql", draft_sql)
+workflow.add_node("exec_sql", exec_sql)
+workflow.add_edge(START, "draft_sql")
+workflow.add_edge("draft_sql", "exec_sql")
+workflow.add_conditional_edges("exec_sql", _route_after_exec, {"draft_sql": "draft_sql", END: END})
+
 agent_graph = workflow.compile()

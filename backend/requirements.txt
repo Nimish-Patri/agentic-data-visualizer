@@ -1,7 +1,8 @@
 fastapi
 uvicorn
 pydantic
-langgraph
-langchain-openai
 python-dotenv
-pandas
+langgraph
+openai
+httpx
+PyJWT

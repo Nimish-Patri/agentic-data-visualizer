@@ -1,8 +1,18 @@
 # Environments
 .env
 .env.local
+backend/.env
+frontend/.env
+
+# SQLite databases
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
 
 # Python virtual environment
 venv/
 __pycache__/
 *.pyc
+
+# Secrets
+client_secret.json
