@@ -11,7 +11,7 @@ const SIDEBAR_KEY = 'frameboard-sidebar-collapsed';
 
 function readCollapsedState() {
   try {
-    return localStorage.getItem(SIDEBAR_KEY) === 'true';
+    return sessionStorage.getItem(SIDEBAR_KEY) === 'true';
   } catch {
     return false;
   }
@@ -53,7 +53,7 @@ export default function WorkspaceLayout({
     setCollapsed((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(SIDEBAR_KEY, String(next));
+        sessionStorage.setItem(SIDEBAR_KEY, String(next));
       } catch {
         // ignore storage errors
       }
@@ -84,8 +84,6 @@ export default function WorkspaceLayout({
         onSignOut={onSignOut}
         breadcrumbs={breadcrumbs}
         actions={menuActions}
-        sidebarCollapsed={collapsed}
-        onToggleSidebar={handleToggleSidebar}
         onOpenMobileSidebar={() => setMobileOpen(true)}
       />
 

@@ -154,51 +154,14 @@ function SidebarContent({
         </div>
       </div>
 
-      <div className="shrink-0 space-y-1 border-t border-line p-3">
-        {user && (
-          <>
-            <div
-              title={collapsed ? displayName : undefined}
-              className="flex h-11 w-full items-center gap-3 overflow-hidden rounded-lg px-2 whitespace-nowrap"
-            >
-              <Avatar user={user} size="sm" />
-              {!collapsed && (
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
-                  {displayName}
-                </span>
-              )}
-            </div>
-
-            <button
-              type="button"
-              title={collapsed ? 'Settings' : undefined}
-              className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-line hover:bg-surface-raised hover:text-ink`}
-            >
-              <Settings className="h-5 w-5 shrink-0" />
-              {!collapsed && <span>Settings</span>}
-            </button>
-
-            {onSignOut && (
-              <button
-                type="button"
-                onClick={onSignOut}
-                title={collapsed ? 'Sign out' : undefined}
-                className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-danger/30 hover:bg-danger/12 hover:text-danger`}
-              >
-                <LogOut className="h-5 w-5 shrink-0" />
-                {!collapsed && <span>Sign out</span>}
-              </button>
-            )}
-          </>
-        )}
-
-        {!isMobile && (
+      {!isMobile && (
+        <div className="shrink-0 px-3 pb-3">
           <button
             type="button"
             onClick={onToggleCollapse}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className={`${ROW_BASE} mt-1 cursor-pointer border-line/70 text-ink-muted hover:border-line-strong hover:bg-surface-raised hover:text-ink`}
+            className={`${ROW_BASE} cursor-pointer border-line/70 text-ink-muted hover:border-line-strong hover:bg-surface-raised hover:text-ink`}
           >
             {collapsed ? (
               <PanelLeftOpen className="h-5 w-5 shrink-0" />
@@ -209,8 +172,45 @@ function SidebarContent({
               </>
             )}
           </button>
-        )}
-      </div>
+        </div>
+      )}
+
+      {user && (
+        <div className="shrink-0 space-y-1 border-t border-line p-3">
+          <div
+            title={collapsed ? displayName : undefined}
+            className="flex h-11 w-full items-center gap-3 overflow-hidden rounded-lg px-2 whitespace-nowrap"
+          >
+            <Avatar user={user} size="sm" />
+            {!collapsed && (
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
+                {displayName}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            title={collapsed ? 'Settings' : undefined}
+            className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-line hover:bg-surface-raised hover:text-ink`}
+          >
+            <Settings className="h-5 w-5 shrink-0" />
+            {!collapsed && <span>Settings</span>}
+          </button>
+
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={collapsed ? 'Sign out' : undefined}
+              className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-danger/30 hover:bg-danger/12 hover:text-danger`}
+            >
+              <LogOut className="h-5 w-5 shrink-0" />
+              {!collapsed && <span>Sign out</span>}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
