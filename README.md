@@ -105,6 +105,7 @@ All routes except `/api/auth/google/login`, `/api/auth/google/callback`, and `/a
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Health check (`{"ok": true}`) |
 | `GET` | `/api/auth/google/login` | Public | Start Google OAuth 2.0 flow |
 | `GET` | `/api/auth/google/callback` | Public | Exchange code, upsert user, set JWT cookie |
 | `GET` | `/api/auth/me` | Auth | Get current user profile |
@@ -189,6 +190,9 @@ Open `http://localhost:5173`. Vite proxies all `/api` requests to `http://127.0.
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
+| `APP_DB_PATH` | Path to application SQLite database | `backend/app.db` |
+| `MARKET_DB_PATH` | Path to read-only market SQLite database | `backend/market.db` |
+| `STATIC_DIR` | Optional built frontend directory served as an SPA by FastAPI | — |
 | `GEMINI_API_KEY` | Google AI Studio API key (also accepts `LLM_API_KEY`) | — |
 | `LLM_BASE_URL` | OpenAI-compatible chat completions base URL | `https://generativelanguage.googleapis.com/v1beta/openai/` |
 | `LLM_MODEL` | Model name passed to the completions endpoint | `gemini-3.8-flash` |
@@ -198,6 +202,44 @@ Open `http://localhost:5173`. Vite proxies all `/api` requests to `http://127.0.
 | `SESSION_SECRET` | Long random secret used to sign HS256 JWTs | — |
 | `FRONTEND_URL` | Allowed CORS origin & post-login redirect base | `http://localhost:5173` |
 | `COOKIE_SECURE` | Set `true` behind HTTPS in production | `false` |
+
+---
+
+## Deploying to Google Cloud (~$0/month)
+
+The repo ships with a multi-stage [Dockerfile](Dockerfile) that builds the React frontend, pre-generates the read-only `market.db` from `sp500_5yr.csv` (and drops the raw CSV from the final image), and serves both `/api/*` and the SPA from a single FastAPI container.
+
+Because frontend and backend share one origin, `SameSite=Lax` cookies work natively and there is only one OAuth redirect URI to configure.
+
+### Option 1: Cloud Run + GCS Volume (Least Maintenance)
+
+Stay inside the Always Free tier (`us-central1`, `us-east1`, or `us-west1`, `min-instances=0`, `max-instances=1`):
+
+1. Create a Cloud Storage bucket in the same region for `app.db`:
+   ```bash
+   gcloud storage buckets create gs://YOUR_FRAMEBOARD_BUCKET --location=us-central1
+   ```
+2. Deploy from the repo root (builds with Cloud Build):
+   ```bash
+   gcloud run deploy frameboard \
+     --source . \
+     --region us-central1 \
+     --allow-unauthenticated \
+     --min-instances 0 \
+     --max-instances 1 \
+     --memory 512Mi \
+     --add-volume name=appdata,type=cloud-storage,bucket=YOUR_FRAMEBOARD_BUCKET \
+     --add-volume-mount volume=appdata,mount-path=/data \
+     --set-env-vars "COOKIE_SECURE=true,APP_DB_PATH=/data/app.db,LLM_MODEL=gemini-3.8-flash" \
+     --set-env-vars "GEMINI_API_KEY=...,GOOGLE_CLIENT_ID=...,GOOGLE_CLIENT_SECRET=...,SESSION_SECRET=..."
+   ```
+3. Grab the generated Cloud Run URL (`https://frameboard-xxxx.a.run.app`), update `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` (`<url>/api/auth/google/callback`) on the service, and add that exact redirect URI to your OAuth client in Google Cloud Console.
+
+> For production secrets, prefer **Secret Manager** (`--set-secrets`) over plain `--set-env-vars`. Also set a **$3 billing budget alert** in Cloud Billing.
+
+### Option 2: Always Free `e2-micro` VM (Native Persistent Disk)
+
+If you'd rather keep `app.db` on a regular local disk instead of a GCS FUSE mount, run the same container (or `uvicorn` + `systemd`) on an Always Free `e2-micro` VM in `us-central1`/`us-east1`/`us-west1` behind Caddy for automatic HTTPS, mounting a host directory to `/data`.
 
 ---
 
@@ -215,8 +257,8 @@ cd frontend && npm run lint && npm run build
 
 ---
 
-## Known Limitations
+## Notes
 
-- **Saved chart types:** The frontend renderer (`ChartPlot` / `ChartTypeSelect`) supports `line`, `area`, `bar`, `horizontal_bar`, `scatter`, and `pie`, while the backend schema and SQLite `CHECK` constraint currently accept only `line` and `bar`. Switching a saved card's type on a dashboard is a local preview and does not persist.
-- **Settings UI:** The Settings entries in the sidebar and avatar menu are placeholders with no settings view yet.
-- **Secrets & local DBs:** Keep `backend/.env`, `backend/client_secret.json`, `backend/app.db`, and `backend/market.db` out of version control.
+- **Chart type switching on saved dashboards:** Switching a saved chart's display type inside a dashboard card is a local preview and does not overwrite the saved chart type in the database.
+- **SQLite persistence on Cloud Run:** Keep `--max-instances=1` when backing `app.db` with a GCS FUSE volume so only one container writes to the file at a time.
+- **Secrets & local DBs:** `backend/.env`, `client_secret.json`, `*.db`, `.venv/`, and `.DS_Store` are gitignored.

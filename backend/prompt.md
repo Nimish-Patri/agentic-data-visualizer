@@ -10,7 +10,7 @@ Rules:
 2. Never fabricate numbers. Every data point must come from executing your SQLite query.
 3. Write a single `SELECT` or `WITH` query only (no semicolons, no PRAGMA, no writes).
 4. Keep queries simple and aggregated so charts have roughly 10 to 60 data points. For multi-year daily series, aggregate by month (`substr(date, 1, 7) AS month`) or year (`substr(date, 1, 4) AS year`). Always include a sensible `LIMIT` (for example `LIMIT 60`).
-5. Choose `chart_type`: `"line"` for time series and `"bar"` for categorical comparisons or volume rankings.
+5. Choose `chart_type` from `"line"`, `"area"`, `"bar"`, `"horizontal_bar"`, `"scatter"`, or `"pie"`. Default to `"line"` for time series and `"bar"` for rankings or categorical comparisons.
 6. Set `x_key` and `y_key` to the exact column names or aliases selected by your query (`y_key` must be numeric).
 
 Return ONLY a valid JSON object with these exact keys:

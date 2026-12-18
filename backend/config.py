@@ -1,14 +1,22 @@
 import os
 from pathlib import Path
+from typing import Literal
+
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-APP_DB_PATH = BASE_DIR / "app.db"
-MARKET_DB_PATH = BASE_DIR / "market.db"
-CSV_PATH = BASE_DIR / "sp500_5yr.csv"
+APP_DB_PATH = Path(os.getenv("APP_DB_PATH") or (BASE_DIR / "app.db"))
+MARKET_DB_PATH = Path(os.getenv("MARKET_DB_PATH") or (BASE_DIR / "market.db"))
+CSV_PATH = Path(os.getenv("CSV_PATH") or (BASE_DIR / "sp500_5yr.csv"))
 PROMPT_PATH = BASE_DIR / "prompt.md"
+
+_static_dir_env = os.getenv("STATIC_DIR", "").strip()
+STATIC_DIR = Path(_static_dir_env) if _static_dir_env else None
+
+ChartType = Literal["line", "area", "bar", "horizontal_bar", "scatter", "pie"]
+ALLOWED_CHART_TYPES: tuple[str, ...] = ("line", "area", "bar", "horizontal_bar", "scatter", "pie")
 
 LLM_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY", "")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta/openai/"

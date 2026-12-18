@@ -1,18 +1,30 @@
-# Environments
+# OS files
+.DS_Store
+**/.DS_Store
+
+# Environments & secrets
 .env
 .env.local
 backend/.env
 frontend/.env
+client_secret.json
 
 # SQLite databases
 backend/*.db
 backend/*.db-wal
 backend/*.db-shm
+*.db
+*.db-wal
+*.db-shm
 
-# Python virtual environment
+# Python virtual environments & caches
 venv/
+.venv/
+backend/venv/
+backend/.venv/
 __pycache__/
-*.pyc
+*.py[cod]
 
-# Secrets
-client_secret.json
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/

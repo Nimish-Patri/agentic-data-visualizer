@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, Settings } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import Avatar from '../ui/Avatar';
 
 export default function UserMenu({ user, onSignOut }) {
@@ -44,15 +44,16 @@ export default function UserMenu({ user, onSignOut }) {
           role="menu"
           className="absolute right-0 top-full z-50 mt-2 w-48 overflow-hidden rounded-xl border border-line-strong bg-surface p-1.5 shadow-(--shadow-tooltip) animate-fade-in"
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => setOpen(false)}
-            className="flex h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 text-sm font-medium text-ink transition-colors duration-150 hover:bg-surface-raised"
-          >
-            <Settings className="h-4 w-4 text-ink-muted" />
-            Settings
-          </button>
+          {(user.name || user.email) && (
+            <div className="mb-1 border-b border-line px-3 py-2">
+              {user.name && (
+                <p className="truncate text-sm font-semibold text-ink">{user.name}</p>
+              )}
+              {user.email && (
+                <p className="truncate text-xs text-ink-muted">{user.email}</p>
+              )}
+            </div>
+          )}
 
           {onSignOut && (
             <button
