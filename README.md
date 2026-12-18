@@ -1,65 +1,222 @@
-# Agentic S&P 500 Analytics Dashboard
+<div align="center">
 
-A highly streamlined, full-stack web application that allows users to analyze and visualize 5 years of historical S&P 500 stock data using natural language. Built as an educational MVP to master stateful orchestration with **LangGraph**, API delivery via **FastAPI**, and dynamic frontend rendering with **React** and **Recharts**.
+# Frameboard
+
+**Ask a question in plain English. Get back a verified SQL query and an interactive chart.**
+
+Full-stack analytics workspace built over 5 years of historical S&P 500 market data (619,040 rows) — with a self-correcting SQL agent, a read-only SQLite sandbox, custom dashboards, and view-only sharing.
+
+![Python](https://img.shields.io/badge/Python-FastAPI-10B981?style=flat-square&logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19%20%2B%20Vite%208-38BDF8?style=flat-square&logo=react&logoColor=white)
+![LangGraph](https://img.shields.io/badge/Agent-LangGraph-059669?style=flat-square)
+![SQLite](https://img.shields.io/badge/Database-SQLite-36465C?style=flat-square&logo=sqlite&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Styling-Tailwind%20CSS%204-0284C7?style=flat-square&logo=tailwindcss&logoColor=white)
+
+</div>
 
 ---
 
-## Overview
+## What It Does
 
-This project implements a single-node state graph architecture designed to bridge the gap between natural language user intent and structured data visualizations. By managing conversational context and utilizing strict schema generation, the application enables an LLM to serve as an intelligent interface that transforms raw time-series metrics directly into customizable dashboard properties.
+Frameboard turns natural-language questions about S&P 500 stock prices into real, executable SQLite queries, runs them against a locked-down read-only database, and renders the results immediately with Recharts. You can inspect or rewrite the SQL by hand, pin charts to custom dashboards, re-run queries to refresh saved data, and share boards with teammates in view-only mode.
 
-### Core Architecture
-1. **Frontend (React + Vite):** A clean, single-page split-screen UI featuring a chat container on the left and a dynamic chart rendering area on the right.
-2. **Backend (FastAPI + Uvicorn):** Exposes a clean, stateless-to-stateful POST endpoint to process messages and handle cross-origin requests.
-3. **Agent Core (LangGraph):** A simplified single-node state graph that maintains conversation history, reads instructions dynamically from an external system file (`prompt.md`), and uses **GPT-4o-mini** with structured outputs to efficiently bind raw metrics directly into UI-ready chart properties.
+| Feature | How It Works |
+| :--- | :--- |
+| **Natural Language → SQL** | A 2-node LangGraph workflow drafts a SQLite query, runs it, and automatically retries (up to 3 attempts) if SQLite returns an error. |
+| **Direct SQL Editor** | Switch from the visual preview to a line-numbered SQL editor, tweak the query, and run it against the same sandbox. |
+| **Read-Only Sandbox** | Every query runs on a `mode=ro` URI connection with `PRAGMA query_only`, a strict SQLite authorizer allowlist, a 2-second timeout, and a 200-row cap. |
+| **Custom Dashboards** | Organize saved charts into boards with descriptions, opaque shareable IDs, one-click data refreshes, and expandable SQL drawers. |
+| **View-Only Sharing** | Share any dashboard by email with users who have signed in. Recipients can inspect charts and SQL, while edits and deletes stay owner-only. |
+| **Google OAuth + JWT** | Signs users in with Google OAuth 2.0, CSRF `state` verification, open-redirect protection, and 7-day `HttpOnly` HS256 JWT cookies. |
+| **Dark & Light Themes** | Theme-aware UI and Recharts palettes built with Tailwind CSS v4 tokens, `sessionStorage` persistence, and zero flash on load. |
 
 ---
 
-## Dataset Focus: S&P 500 Historical Data
+## Architecture
 
-The application loads a 5-year historical asset dataset (`sp500_5yr.csv`) into memory. The LangGraph agent is primed to parse user queries and map them against the following transactional time-series columns:
+```mermaid
+flowchart LR
+    U["Browser (React 19 + Recharts)"] -->|"/api/* proxy"| API["FastAPI Backend"]
+    API --> AUTH["Google OAuth + JWT Cookies"]
+    API --> AGENT["LangGraph SQL Agent"]
+    AGENT -->|"draft_sql"| LLM["LLM (Gemini OpenAI-compat)"]
+    AGENT -->|"exec_sql (read-only)"| MDB[("market.db (S&P 500)")]
+    AGENT -.->|"retry on SQL error (max 3)"| AGENT
+    API --> ADB[("app.db (Users, Boards, Charts, Shares)")]
+```
 
-* `date`: The execution timestamp of the stock metrics (YYYY-MM-DD).
-* `open`: The starting market price for the stock on that day.
-* `high`: The highest trading price reached during the session.
-* `low`: The lowest trading price reached during the session.
-* `close`: The final closing market price for the stock.
-* `volume`: The total quantity of shares traded throughout the session.
-* `Name`: The equity ticker symbol used to filter rows (e.g., AAP, ABBV, CNC, CNP, SJM, SLB).
+### The SQL Agent (`backend/graph.py`)
 
-### Sample Analytical Prompts
-* *"Show me a line chart of the closing prices for CNC"*
-* *"Show me a bar chart of the highest value for ABBV"*
-* *"Change that previous view into a line chart instead"*
+Rather than hoping the model writes valid SQL on the first try, the agent loops until the query executes cleanly or hits the retry cap:
+
+1. **`draft_sql`** — Loads instructions from [backend/prompt.md](backend/prompt.md) plus the cached JSON summary of `market.db` (row count, date span, ticker count, column types, and sample rows). Calls the LLM with `temperature=0.1` and `response_format={"type": "json_object"}`, validating the output against the `DraftResponse` Pydantic model.
+2. **`exec_sql`** — Runs the query through `db.run_readonly_sql()`. If SQLite raises an error, the exact error message is fed back to `draft_sql` so the model can fix its own query (up to 3 total attempts). On success, it verifies `x_key` and `y_key` exist in the returned columns and falls back sensibly if needed.
 
 ---
 
 ## Tech Stack
 
-To keep the project lightweight and maintainable, dependencies have been stripped down to the bare essentials:
-
-* **Frontend:** React (JavaScript), Vite, TailwindCSS, Recharts, Lucide React
-* **Backend:** Python, FastAPI, Uvicorn, Pydantic, Pandas, Python-Dotenv
-* **AI Agent Orchestration:** LangGraph, LangChain Core
-* **LLM Provider:** OpenAI (via `gpt-4o-mini` structured output bindings)
+- **Frontend:** React 19, Vite 8, React Router 8, Tailwind CSS 4, Recharts 3, Lucide React
+- **Backend:** Python, FastAPI, Uvicorn, Pydantic, httpx, PyJWT, python-dotenv
+- **Agent Orchestration:** LangGraph (`StateGraph`) + OpenAI Python SDK pointed at Google AI Studio's OpenAI-compatible Gemini endpoint (`gemini-3.8-flash` by default)
+- **Storage:** SQLite3 — `market.db` for analytics, `app.db` for users, dashboards, charts, and shares
+- **Tests:** Python `unittest` + FastAPI `TestClient`
 
 ---
 
-## LangGraph State Management & Graph Flow
+## Dataset & Databases
 
-The core of this application relies on LangGraph's explicit state tracking. It monitors both what was said chronologically and how the visual dashboard configuration should change over time:
+On first startup, `init_market_db()` ingests `backend/sp500_5yr.csv` (619,040 rows) in batches of 10,000 into `backend/market.db`, renaming the CSV's `Name` column to `ticker` and building indexes on `(ticker, date)` and `(date)`.
 
-```python
-from typing import Annotated, Dict, Any
-from langchain_core.messages import BaseMessage
-from typing_extensions import TypedDict
-from langgraph.graph.message import add_messages
+### `market.db` — Analytics Table (`prices`)
 
-class DashboardState(TypedDict):
-    messages: Annotated[list[BaseMessage], add_messages]  # Keeps track of conversational chat history
-    chart_config: Dict[str, Any]                          # Structured JSON formatting for the React frontend
+| Column | Type | Description |
+| :--- | :--- | :--- |
+| `date` | `TEXT` | Trading date (`YYYY-MM-DD`) |
+| `open` | `REAL` | Opening price |
+| `high` | `REAL` | Intraday high price |
+| `low` | `REAL` | Intraday low price |
+| `close` | `REAL` | Closing price |
+| `volume` | `INTEGER` | Shares traded |
+| `ticker` | `TEXT` | Uppercase stock symbol (e.g., `AAPL`, `MSFT`, `AAL`) |
 
-### Backend Environment Configuration
-Create a `.env` file inside your backend directory containing your credentials:
-```env
-GITHUB_TOKEN=your_github_personal_access_token_here
+### `app.db` — Application Tables
+
+- **`users`** — Google account subject (`google_sub`), email, name, avatar URL
+- **`dashboards`** — Opaque URL-safe `public_id`, owner `user_id`, title, description, timestamp
+- **`charts`** — Linked to a dashboard and owner; stores title, `chart_type`, `x_key`, `y_key`, `sql_query`, explanation, and a JSON snapshot of the query rows (`data_json`)
+- **`dashboard_shares`** — Unique `(dashboard_id, shared_with_user_id)` pairs granting view-only access
+
+Foreign keys are enabled (`PRAGMA foreign_keys = ON`), so deleting a dashboard cascades cleanly to all of its charts and shares.
+
+---
+
+## Security Built In
+
+- **Multi-layer read-only SQL:** Rejects empty strings, multiple statements (`;`), and anything not starting with `SELECT` or `WITH`. Opens `market.db` via URI `?mode=ro`, sets `PRAGMA query_only = ON`, installs a SQLite `set_authorizer()` allowlist (`SELECT`, `READ`, `FUNCTION`, `RECURSIVE` only), aborts queries after ~2 seconds via `set_progress_handler()`, and caps output at 200 rows.
+- **Opaque IDs & RBAC:** Dashboards use random 16-byte URL-safe tokens (`public_id`) instead of sequential integers. Non-owners without a share get `404` (avoiding enumeration); shared viewers get `200` on reads and `403` on every write and share-management endpoint.
+- **OAuth & Redirect Hygiene:** Verifies OAuth `state` in constant time (`hmac.compare_digest`), stores sessions in `HttpOnly`, `SameSite=Lax` cookies (with configurable `Secure`), and validates post-login `next` redirect paths on both backend and frontend to block open redirects.
+
+---
+
+## API Reference
+
+All routes except `/api/auth/google/login`, `/api/auth/google/callback`, and `/api/auth/logout` require a valid `session` cookie.
+
+| Method | Endpoint | Access | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/auth/google/login` | Public | Start Google OAuth 2.0 flow |
+| `GET` | `/api/auth/google/callback` | Public | Exchange code, upsert user, set JWT cookie |
+| `GET` | `/api/auth/me` | Auth | Get current user profile |
+| `POST` | `/api/auth/logout` | Public | Clear session cookie |
+| `GET` | `/api/schema` | Auth | Return cached `market.db` metadata & sample rows |
+| `POST` | `/api/chat` | Auth | Run LangGraph SQL agent on conversation messages |
+| `POST` | `/api/query` | Auth | Execute a read-only SQL query directly |
+| `GET` | `/api/dashboards` | Auth | List owned and shared dashboards |
+| `POST` | `/api/dashboards` | Auth | Create a dashboard (`201`) |
+| `GET` | `/api/dashboards/{dashboard_id}` | Owner / Viewer | Fetch dashboard details and saved charts |
+| `PATCH` | `/api/dashboards/{dashboard_id}` | Owner | Rename dashboard or update description |
+| `DELETE` | `/api/dashboards/{dashboard_id}` | Owner | Delete dashboard and cascade charts/shares |
+| `GET` | `/api/dashboards/{dashboard_id}/shares` | Owner | List users with view-only access |
+| `POST` | `/api/dashboards/{dashboard_id}/shares` | Owner | Share dashboard by email (`201`) |
+| `DELETE` | `/api/dashboards/{dashboard_id}/shares/{user_id}` | Owner | Revoke a user's access |
+| `POST` | `/api/dashboards/{dashboard_id}/charts` | Owner | Save a chart and its row snapshot (`201`) |
+| `DELETE` | `/api/charts/{chart_id}` | Owner | Delete a saved chart |
+| `POST` | `/api/charts/{chart_id}/refresh` | Owner | Re-run the chart's SQL and save updated rows |
+
+---
+
+## Project Structure
+
+```text
+agentic-data-visualizer/
+├── backend/
+│   ├── main.py              # FastAPI app, CORS, and REST endpoints
+│   ├── auth.py              # Google OAuth 2.0 + JWT cookie session auth
+│   ├── graph.py             # LangGraph 2-node SQL agent with retry loop
+│   ├── db.py                # SQLite init, migrations, read-only SQL & CRUD
+│   ├── config.py            # Environment & path configuration
+│   ├── prompt.md            # System instructions for the SQL agent
+│   ├── sp500_5yr.csv        # Source S&P 500 historical dataset
+│   ├── test_backend.py      # Automated unittest suite
+│   ├── Makefile             # `make dev` shortcut
+│   ├── requirements.txt     # Python dependencies
+│   └── .env.example         # Environment variable template
+└── frontend/
+    ├── index.html           # Entry HTML + theme bootstrap
+    ├── vite.config.js       # Vite + React + Tailwind + /api proxy
+    └── src/
+        ├── App.jsx          # Router, auth bootstrap, route guards
+        ├── api.js           # Fetch client for all backend endpoints
+        ├── index.css        # Tailwind v4 tokens, dark/light vars, motion
+        ├── pages/           # Login, Dashboards, Dashboard, Explorer, NotFound
+        ├── lib/             # routes, formatters, theme context & palettes
+        └── components/
+            ├── layout/      # AppShell, MenuBar, Sidebar, WorkspaceLayout, ...
+            ├── dashboards/  # DashboardTile, DashboardModal, ShareModal
+            ├── charts/      # ChartCard, ChartPlot, ChartToolbar, SqlDrawer, ...
+            ├── explorer/    # ChatPanel, SchemaPanel, PreviewPanel, SqlEditorPane
+            └── ui/          # Button, Modal, ConfirmButton, CopyButton, Skeleton, ...
+```
+
+---
+
+## Quick Start
+
+### 1. Backend
+
+```bash
+cd backend
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env with your credentials (see table below)
+make dev
+```
+
+The API starts at `http://127.0.0.1:8000` and automatically initializes `app.db` and `market.db` on startup.
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. Vite proxies all `/api` requests to `http://127.0.0.1:8000`.
+
+### Environment Variables (`backend/.env`)
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `GEMINI_API_KEY` | Google AI Studio API key (also accepts `LLM_API_KEY`) | — |
+| `LLM_BASE_URL` | OpenAI-compatible chat completions base URL | `https://generativelanguage.googleapis.com/v1beta/openai/` |
+| `LLM_MODEL` | Model name passed to the completions endpoint | `gemini-3.8-flash` |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 client ID | — |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 client secret | — |
+| `GOOGLE_REDIRECT_URI` | OAuth callback URL | `http://localhost:5173/api/auth/google/callback` |
+| `SESSION_SECRET` | Long random secret used to sign HS256 JWTs | — |
+| `FRONTEND_URL` | Allowed CORS origin & post-login redirect base | `http://localhost:5173` |
+| `COOKIE_SECURE` | Set `true` behind HTTPS in production | `false` |
+
+---
+
+## Running Tests & Checks
+
+```bash
+# Backend unit & integration tests
+cd backend && python3 -m unittest test_backend.py
+
+# Frontend lint & production build
+cd frontend && npm run lint && npm run build
+```
+
+`test_backend.py` uses temporary SQLite databases and verifies read-only SQL enforcement, auth gating on protected routes, dashboard CRUD and user isolation, opaque `public_id` handling, legacy database migration, open-redirect sanitization, and full sharing / revocation / cascade delete permissions.
+
+---
+
+## Known Limitations
+
+- **Saved chart types:** The frontend renderer (`ChartPlot` / `ChartTypeSelect`) supports `line`, `area`, `bar`, `horizontal_bar`, `scatter`, and `pie`, while the backend schema and SQLite `CHECK` constraint currently accept only `line` and `bar`. Switching a saved card's type on a dashboard is a local preview and does not persist.
+- **Settings UI:** The Settings entries in the sidebar and avatar menu are placeholders with no settings view yet.
+- **Secrets & local DBs:** Keep `backend/.env`, `backend/client_secret.json`, `backend/app.db`, and `backend/market.db` out of version control.
