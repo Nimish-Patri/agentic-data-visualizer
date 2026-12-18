@@ -31,19 +31,24 @@ export default function SchemaPanel({ schema }) {
           {schema ? (
             <div className="border-t border-line bg-canvas/70 px-4 py-3">
               <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-ink-muted">
-                <span>{schema.row_count.toLocaleString('en-US')} rows</span>
-                <span className="text-line-strong">|</span>
-                <span>{schema.ticker_count} tickers</span>
-                <span className="text-line-strong">|</span>
-                <span>
-                  {schema.min_date} to {schema.max_date}
-                </span>
+                {typeof schema.row_count === 'number' && (
+                  <span>{schema.row_count.toLocaleString('en-US')} rows</span>
+                )}
+                {schema.min_date && schema.max_date && (
+                  <>
+                    <span className="text-line-strong">|</span>
+                    <span>
+                      {schema.min_date} to {schema.max_date}
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                 {schema.columns.map((col) => (
                   <div
                     key={col.name}
+                    title={col.description || undefined}
                     className="flex items-center justify-between rounded border border-line/80 bg-surface px-2.5 py-1.5"
                   >
                     <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-ink">

@@ -32,12 +32,12 @@ const HIGHLIGHTS = [
   {
     icon: Database,
     title: 'Natural-language to SQL',
-    description: 'Turn plain-English market questions into inspectable, editable queries.',
+    description: 'Turn plain-English questions about your data into inspectable, editable queries.',
   },
   {
     icon: ShieldCheck,
     title: 'Verified read-only data',
-    description: 'Every chart is backed by an executed query over S&P 500 price history.',
+    description: 'Every chart is backed by an executed query over your loaded dataset.',
   },
   {
     icon: LineChart,
@@ -54,26 +54,18 @@ export default function Login() {
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-canvas text-ink">
       <HeroBackground />
 
-      <header className="relative z-10 flex h-20 items-center justify-between px-6 sm:px-10 lg:px-14">
+      <header className="relative z-10 flex h-18 items-center justify-between px-6 sm:px-10 lg:px-14">
         <BrandMark size="md" />
         <ThemeToggle />
       </header>
 
-      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-6 pb-20 pt-8 text-center sm:px-10">
-        <div className="mb-6 flex items-center justify-center animate-fade-up">
+      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center px-6 pb-14 pt-6 text-center sm:px-10">
+        <div className="mb-7 flex items-center justify-center animate-fade-up">
           <BrandMark size="xl" showWordmark={false} />
         </div>
 
-        <div
-          className="mb-7 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-surface/75 px-4 py-1.5 font-mono text-xs font-medium tracking-wide text-accent backdrop-blur-sm animate-fade-up"
-          style={{ animationDelay: '30ms' }}
-        >
-          <span className="h-2 w-2 rounded-full bg-accent" />
-          S&amp;P 500 SQL Analytics Workspace
-        </div>
-
         <h1
-          className="font-display max-w-4xl text-5xl font-bold leading-[1.04] tracking-[-0.035em] text-ink sm:text-6xl lg:text-7xl animate-fade-up"
+          className="font-display max-w-4xl text-4xl font-bold leading-[1.06] tracking-[-0.035em] text-ink sm:text-5xl lg:text-6xl animate-fade-up"
           style={{ animationDelay: '50ms' }}
         >
           Welcome to{' '}
@@ -83,20 +75,20 @@ export default function Login() {
         </h1>
 
         <p
-          className="mt-6 max-w-2xl text-base leading-relaxed text-ink-muted sm:text-lg lg:text-xl animate-fade-up"
+          className="mt-5 max-w-xl text-sm leading-relaxed text-ink-muted sm:text-base animate-fade-up"
           style={{ animationDelay: '100ms' }}
         >
           Ask questions in plain English, inspect the exact SQL behind every number,
-          and build sharp, interactive S&amp;P 500 dashboards in seconds.
+          and build sharp, interactive dashboards from any dataset in seconds.
         </p>
 
         <div
-          className="mt-10 flex flex-col items-center gap-4 animate-fade-up"
+          className="mt-9 flex flex-col items-center gap-6 animate-fade-up"
           style={{ animationDelay: '150ms' }}
         >
           <a
             href={signInHref}
-            className="fb-interactive inline-flex h-13 items-center justify-center gap-3 rounded-xl bg-ink px-7 text-base font-semibold text-canvas shadow-lg hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+            className="fb-interactive inline-flex h-12 items-center justify-center gap-3 rounded-xl bg-ink px-7 text-sm font-semibold text-canvas shadow-lg hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas sm:text-base"
           >
             <GoogleIcon />
             Sign in with Google
@@ -107,7 +99,7 @@ export default function Login() {
         </div>
 
         <div
-          className="mt-16 grid w-full grid-cols-1 gap-4 text-left md:grid-cols-3 animate-fade-up"
+          className="mt-12 grid w-full grid-cols-1 gap-4 text-left md:grid-cols-3 animate-fade-up"
           style={{ animationDelay: '220ms' }}
         >
           {HIGHLIGHTS.map(({ icon: Icon, title, description }) => (
@@ -115,11 +107,11 @@ export default function Login() {
               key={title}
               className="rounded-xl border border-line/90 bg-surface/70 p-5 backdrop-blur-sm transition-colors duration-200 hover:border-line-strong"
             >
-              <div className="mb-3 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
-                <Icon className="h-5 w-5" />
+              <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent">
+                <Icon className="h-4 w-4" />
               </div>
-              <h2 className="font-display text-base font-semibold text-ink">{title}</h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{description}</p>
+              <h2 className="font-display text-sm font-semibold text-ink sm:text-base">{title}</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-muted sm:text-sm">{description}</p>
             </div>
           ))}
         </div>

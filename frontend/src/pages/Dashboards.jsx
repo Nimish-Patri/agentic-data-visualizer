@@ -116,7 +116,7 @@ export default function Dashboards({ user, onSignOut }) {
       <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
         <PageHeader
           title="Dashboards"
-          description="Organize saved S&P 500 SQL visuals into focused boards."
+          description="Organize saved SQL visuals from your dataset into focused boards."
           actions={createButton}
         />
 
@@ -132,7 +132,7 @@ export default function Dashboards({ user, onSignOut }) {
           <EmptyState
             icon={LayoutGrid}
             title="No dashboards yet"
-            description="Create your first board to start saving S&P 500 SQL charts."
+            description="Create your first board to start saving SQL charts."
             action={createButton}
           />
         ) : (

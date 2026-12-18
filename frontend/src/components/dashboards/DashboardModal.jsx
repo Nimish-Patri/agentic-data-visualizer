@@ -31,7 +31,7 @@ function DashboardForm({
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="e.g. Tech Earnings Q4"
+          placeholder="e.g. Quarterly Overview"
           autoFocus
           disabled={submitting}
         />
@@ -45,7 +45,7 @@ function DashboardForm({
           rows={3}
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="What S&P 500 metrics or tickers does this board track?"
+          placeholder="What metrics or dimensions does this board track?"
           disabled={submitting}
           className="w-full resize-none rounded-lg border border-line bg-surface-raised px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 transition-colors hover:border-line-strong focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/25 disabled:opacity-50"
         />
@@ -87,7 +87,7 @@ export default function DashboardModal({
       description={
         isEdit
           ? 'Update the name or description for this board.'
-          : 'Start a new empty board for your S&P 500 SQL visuals.'
+          : 'Start a new empty board for your SQL visuals.'
       }
     >
       {open && (
