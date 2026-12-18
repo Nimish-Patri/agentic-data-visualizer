@@ -1,6 +1,7 @@
 import csv
 import json
 import re
+import secrets
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -8,6 +9,16 @@ from pathlib import Path
 from typing import Any
 
 import config
+
+_PUBLIC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+def generate_public_id() -> str:
+    return secrets.token_urlsafe(16)
+
+
+def is_valid_public_id(value: str) -> bool:
+    return isinstance(value, str) and bool(_PUBLIC_ID_RE.match(value))
 
 _market_summary_cache: dict[str, Any] | None = None
 _market_summary_path: Path | None = None
@@ -47,8 +58,10 @@ def init_app_db() -> None:
 
             CREATE TABLE IF NOT EXISTS dashboards (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                public_id TEXT UNIQUE NOT NULL,
                 user_id INTEGER NOT NULL,
                 title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -68,7 +81,45 @@ def init_app_db() -> None:
                 FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS dashboard_shares (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dashboard_id INTEGER NOT NULL,
+                shared_with_user_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(dashboard_id, shared_with_user_id),
+                FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
+                FOREIGN KEY(shared_with_user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_dashboard_shares_recipient
+                ON dashboard_shares (shared_with_user_id);
+            CREATE INDEX IF NOT EXISTS idx_dashboard_shares_dashboard
+                ON dashboard_shares (dashboard_id);
+            CREATE INDEX IF NOT EXISTS idx_users_email_lower
+                ON users (LOWER(email));
             """
+        )
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(dashboards)").fetchall()
+        }
+        if "description" not in columns:
+            conn.execute(
+                "ALTER TABLE dashboards ADD COLUMN description TEXT NOT NULL DEFAULT ''"
+            )
+        if "public_id" not in columns:
+            conn.execute("ALTER TABLE dashboards ADD COLUMN public_id TEXT")
+        missing_ids = conn.execute(
+            "SELECT id FROM dashboards WHERE public_id IS NULL OR public_id = ''"
+        ).fetchall()
+        for row in missing_ids:
+            conn.execute(
+                "UPDATE dashboards SET public_id = ? WHERE id = ?",
+                (generate_public_id(), row["id"]),
+            )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_dashboards_public_id ON dashboards (public_id)"
         )
 
 
@@ -280,37 +331,156 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def get_user_by_email(email: str) -> dict[str, Any] | None:
+    with get_app_conn() as conn:
+        row = conn.execute(
+            "SELECT id, email, name, picture_url FROM users WHERE LOWER(email) = LOWER(?) ORDER BY id ASC LIMIT 1",
+            (email.strip(),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _serialize_dashboard_row(row: sqlite3.Row) -> dict[str, Any]:
+    is_owner = bool(row["is_owner"])
+    return {
+        "id": row["public_id"],
+        "title": row["title"],
+        "description": row["description"] or "",
+        "created_at": row["created_at"],
+        "chart_count": row["chart_count"],
+        "is_owner": is_owner,
+        "access": "owner" if is_owner else "view",
+        "share_count": row["share_count"] if is_owner else 0,
+        "owner": {
+            "id": row["owner_id"],
+            "email": row["owner_email"],
+            "name": row["owner_name"],
+            "picture_url": row["owner_picture_url"],
+        },
+    }
+
+
+def get_dashboard_access(user_id: int, public_id: str) -> str | None:
+    if not is_valid_public_id(public_id):
+        return None
+    with get_app_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                d.user_id AS owner_id,
+                EXISTS(
+                    SELECT 1 FROM dashboard_shares ds
+                    WHERE ds.dashboard_id = d.id AND ds.shared_with_user_id = ?
+                ) AS is_shared
+            FROM dashboards d
+            WHERE d.public_id = ?
+            """,
+            (user_id, public_id),
+        ).fetchone()
+    if not row:
+        return None
+    if row["owner_id"] == user_id:
+        return "owner"
+    if row["is_shared"]:
+        return "view"
+    return None
+
+
+def get_chart_access(user_id: int, chart_id: int) -> str | None:
+    with get_app_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                d.user_id AS owner_id,
+                EXISTS(
+                    SELECT 1 FROM dashboard_shares ds
+                    WHERE ds.dashboard_id = d.id AND ds.shared_with_user_id = ?
+                ) AS is_shared
+            FROM charts c
+            JOIN dashboards d ON d.id = c.dashboard_id
+            WHERE c.id = ?
+            """,
+            (user_id, chart_id),
+        ).fetchone()
+    if not row:
+        return None
+    if row["owner_id"] == user_id:
+        return "owner"
+    if row["is_shared"]:
+        return "view"
+    return None
+
+
 def list_dashboards(user_id: int) -> list[dict[str, Any]]:
     with get_app_conn() as conn:
         rows = conn.execute(
             """
-            SELECT d.id, d.title, d.created_at, COUNT(c.id) AS chart_count
+            SELECT
+                d.public_id,
+                d.title,
+                d.description,
+                d.created_at,
+                d.user_id AS owner_id,
+                u.email AS owner_email,
+                u.name AS owner_name,
+                u.picture_url AS owner_picture_url,
+                (SELECT COUNT(*) FROM charts c WHERE c.dashboard_id = d.id) AS chart_count,
+                CASE WHEN d.user_id = ? THEN 1 ELSE 0 END AS is_owner,
+                CASE
+                    WHEN d.user_id = ? THEN (
+                        SELECT COUNT(*) FROM dashboard_shares ds2 WHERE ds2.dashboard_id = d.id
+                    )
+                    ELSE 0
+                END AS share_count
             FROM dashboards d
-            LEFT JOIN charts c ON c.dashboard_id = d.id
-            WHERE d.user_id = ?
-            GROUP BY d.id
-            ORDER BY d.id DESC
+            JOIN users u ON u.id = d.user_id
+            LEFT JOIN dashboard_shares ds
+                ON ds.dashboard_id = d.id AND ds.shared_with_user_id = ?
+            WHERE d.user_id = ? OR ds.shared_with_user_id = ?
+            ORDER BY is_owner DESC, d.id DESC
             """,
-            (user_id,),
+            (user_id, user_id, user_id, user_id, user_id),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [_serialize_dashboard_row(r) for r in rows]
 
 
-def create_dashboard(user_id: int, title: str) -> dict[str, Any]:
+def create_dashboard(user_id: int, title: str, description: str = "") -> dict[str, Any]:
     now = utc_now()
+    clean_description = (description or "").strip()
+    public_id = generate_public_id()
     with get_app_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO dashboards (user_id, title, created_at) VALUES (?, ?, ?)",
-            (user_id, title, now),
+            "INSERT INTO dashboards (public_id, user_id, title, description, created_at) VALUES (?, ?, ?, ?, ?)",
+            (public_id, user_id, title, clean_description, now),
         )
-        dashboard_id = cur.lastrowid
-    return {"id": dashboard_id, "title": title, "created_at": now, "chart_count": 0}
+        internal_id = cur.lastrowid
+        row = conn.execute(
+            """
+            SELECT
+                d.public_id,
+                d.title,
+                d.description,
+                d.created_at,
+                d.user_id AS owner_id,
+                u.email AS owner_email,
+                u.name AS owner_name,
+                u.picture_url AS owner_picture_url,
+                0 AS chart_count,
+                1 AS is_owner,
+                0 AS share_count
+            FROM dashboards d
+            JOIN users u ON u.id = d.user_id
+            WHERE d.id = ?
+            """,
+            (internal_id,),
+        ).fetchone()
+    return _serialize_dashboard_row(row)
 
 
 def _serialize_chart_row(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
-        "dashboard_id": row["dashboard_id"],
+        "dashboard_id": row["dashboard_public_id"],
         "title": row["title"],
         "chart_type": row["chart_type"],
         "x_key": row["x_key"],
@@ -322,58 +492,211 @@ def _serialize_chart_row(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def get_dashboard_with_charts(user_id: int, dashboard_id: int) -> dict[str, Any] | None:
+def get_dashboard_with_charts(user_id: int, public_id: str) -> dict[str, Any] | None:
+    if not is_valid_public_id(public_id):
+        return None
     with get_app_conn() as conn:
         dash = conn.execute(
-            "SELECT id, title, created_at FROM dashboards WHERE id = ? AND user_id = ?",
-            (dashboard_id, user_id),
+            """
+            SELECT
+                d.id AS internal_id,
+                d.public_id,
+                d.title,
+                d.description,
+                d.created_at,
+                d.user_id AS owner_id,
+                u.email AS owner_email,
+                u.name AS owner_name,
+                u.picture_url AS owner_picture_url,
+                (SELECT COUNT(*) FROM charts c WHERE c.dashboard_id = d.id) AS chart_count,
+                CASE WHEN d.user_id = ? THEN 1 ELSE 0 END AS is_owner,
+                CASE
+                    WHEN d.user_id = ? THEN (
+                        SELECT COUNT(*) FROM dashboard_shares ds2 WHERE ds2.dashboard_id = d.id
+                    )
+                    ELSE 0
+                END AS share_count
+            FROM dashboards d
+            JOIN users u ON u.id = d.user_id
+            LEFT JOIN dashboard_shares ds
+                ON ds.dashboard_id = d.id AND ds.shared_with_user_id = ?
+            WHERE d.public_id = ? AND (d.user_id = ? OR ds.shared_with_user_id = ?)
+            """,
+            (user_id, user_id, user_id, public_id, user_id, user_id),
         ).fetchone()
         if not dash:
             return None
         charts = conn.execute(
             """
-            SELECT id, dashboard_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at
-            FROM charts
-            WHERE dashboard_id = ? AND user_id = ?
-            ORDER BY id ASC
+            SELECT
+                c.id,
+                d.public_id AS dashboard_public_id,
+                c.title,
+                c.chart_type,
+                c.x_key,
+                c.y_key,
+                c.sql_query,
+                c.explanation,
+                c.data_json,
+                c.created_at
+            FROM charts c
+            JOIN dashboards d ON d.id = c.dashboard_id
+            WHERE c.dashboard_id = ? AND c.user_id = ?
+            ORDER BY c.id ASC
             """,
-            (dashboard_id, user_id),
+            (dash["internal_id"], dash["owner_id"]),
         ).fetchall()
-    return {
-        "id": dash["id"],
-        "title": dash["title"],
-        "created_at": dash["created_at"],
-        "charts": [_serialize_chart_row(c) for c in charts],
-    }
+    result = _serialize_dashboard_row(dash)
+    result["charts"] = [_serialize_chart_row(c) for c in charts]
+    return result
 
 
-def rename_dashboard(user_id: int, dashboard_id: int, title: str) -> dict[str, Any] | None:
+def rename_dashboard(
+    user_id: int,
+    public_id: str,
+    title: str,
+    description: str | None = None,
+) -> dict[str, Any] | None:
+    if not is_valid_public_id(public_id):
+        return None
     with get_app_conn() as conn:
-        cur = conn.execute(
-            "UPDATE dashboards SET title = ? WHERE id = ? AND user_id = ?",
-            (title, dashboard_id, user_id),
-        )
+        if description is None:
+            cur = conn.execute(
+                "UPDATE dashboards SET title = ? WHERE public_id = ? AND user_id = ?",
+                (title, public_id, user_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE dashboards SET title = ?, description = ? WHERE public_id = ? AND user_id = ?",
+                (title, description.strip(), public_id, user_id),
+            )
         if cur.rowcount == 0:
             return None
         row = conn.execute(
-            "SELECT id, title, created_at FROM dashboards WHERE id = ? AND user_id = ?",
-            (dashboard_id, user_id),
+            """
+            SELECT
+                d.public_id,
+                d.title,
+                d.description,
+                d.created_at,
+                d.user_id AS owner_id,
+                u.email AS owner_email,
+                u.name AS owner_name,
+                u.picture_url AS owner_picture_url,
+                (SELECT COUNT(*) FROM charts c WHERE c.dashboard_id = d.id) AS chart_count,
+                1 AS is_owner,
+                (SELECT COUNT(*) FROM dashboard_shares ds2 WHERE ds2.dashboard_id = d.id) AS share_count
+            FROM dashboards d
+            JOIN users u ON u.id = d.user_id
+            WHERE d.public_id = ? AND d.user_id = ?
+            """,
+            (public_id, user_id),
         ).fetchone()
-    return dict(row)
+    return _serialize_dashboard_row(row)
 
 
-def delete_dashboard(user_id: int, dashboard_id: int) -> bool:
+def list_dashboard_shares(owner_user_id: int, public_id: str) -> list[dict[str, Any]] | None:
+    if not is_valid_public_id(public_id):
+        return None
+    with get_app_conn() as conn:
+        dash = conn.execute(
+            "SELECT id FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, owner_user_id),
+        ).fetchone()
+        if not dash:
+            return None
+        rows = conn.execute(
+            """
+            SELECT
+                u.id,
+                u.email,
+                u.name,
+                u.picture_url,
+                ds.created_at AS shared_at
+            FROM dashboard_shares ds
+            JOIN users u ON u.id = ds.shared_with_user_id
+            WHERE ds.dashboard_id = ?
+            ORDER BY ds.id DESC
+            """,
+            (dash["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_dashboard_share(
+    owner_user_id: int,
+    public_id: str,
+    shared_with_user_id: int,
+) -> dict[str, Any] | None:
+    if not is_valid_public_id(public_id):
+        return None
+    now = utc_now()
+    with get_app_conn() as conn:
+        dash = conn.execute(
+            "SELECT id FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, owner_user_id),
+        ).fetchone()
+        if not dash:
+            return None
+        conn.execute(
+            """
+            INSERT INTO dashboard_shares (dashboard_id, shared_with_user_id, created_at)
+            VALUES (?, ?, ?)
+            """,
+            (dash["id"], shared_with_user_id, now),
+        )
+        row = conn.execute(
+            """
+            SELECT
+                u.id,
+                u.email,
+                u.name,
+                u.picture_url,
+                ds.created_at AS shared_at
+            FROM dashboard_shares ds
+            JOIN users u ON u.id = ds.shared_with_user_id
+            WHERE ds.dashboard_id = ? AND ds.shared_with_user_id = ?
+            """,
+            (dash["id"], shared_with_user_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def remove_dashboard_share(
+    owner_user_id: int,
+    public_id: str,
+    shared_with_user_id: int,
+) -> bool:
+    if not is_valid_public_id(public_id):
+        return False
     with get_app_conn() as conn:
         cur = conn.execute(
-            "DELETE FROM dashboards WHERE id = ? AND user_id = ?",
-            (dashboard_id, user_id),
+            """
+            DELETE FROM dashboard_shares
+            WHERE shared_with_user_id = ?
+              AND dashboard_id = (
+                  SELECT id FROM dashboards WHERE public_id = ? AND user_id = ?
+              )
+            """,
+            (shared_with_user_id, public_id, owner_user_id),
+        )
+    return cur.rowcount > 0
+
+
+def delete_dashboard(user_id: int, public_id: str) -> bool:
+    if not is_valid_public_id(public_id):
+        return False
+    with get_app_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
         )
     return cur.rowcount > 0
 
 
 def create_chart(
     user_id: int,
-    dashboard_id: int,
+    public_id: str,
     title: str,
     chart_type: str,
     x_key: str,
@@ -382,12 +705,14 @@ def create_chart(
     explanation: str | None,
     data: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
+    if not is_valid_public_id(public_id):
+        return None
     now = utc_now()
     data_json = json.dumps(data)
     with get_app_conn() as conn:
         dash = conn.execute(
-            "SELECT id FROM dashboards WHERE id = ? AND user_id = ?",
-            (dashboard_id, user_id),
+            "SELECT id, public_id FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
         ).fetchone()
         if not dash:
             return None
@@ -396,12 +721,24 @@ def create_chart(
             INSERT INTO charts (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, now),
+            (dash["id"], user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, now),
         )
         row = conn.execute(
             """
-            SELECT id, dashboard_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at
-            FROM charts WHERE id = ?
+            SELECT
+                c.id,
+                d.public_id AS dashboard_public_id,
+                c.title,
+                c.chart_type,
+                c.x_key,
+                c.y_key,
+                c.sql_query,
+                c.explanation,
+                c.data_json,
+                c.created_at
+            FROM charts c
+            JOIN dashboards d ON d.id = c.dashboard_id
+            WHERE c.id = ?
             """,
             (cur.lastrowid,),
         ).fetchone()
@@ -421,8 +758,20 @@ def get_chart(user_id: int, chart_id: int) -> dict[str, Any] | None:
     with get_app_conn() as conn:
         row = conn.execute(
             """
-            SELECT id, dashboard_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at
-            FROM charts WHERE id = ? AND user_id = ?
+            SELECT
+                c.id,
+                d.public_id AS dashboard_public_id,
+                c.title,
+                c.chart_type,
+                c.x_key,
+                c.y_key,
+                c.sql_query,
+                c.explanation,
+                c.data_json,
+                c.created_at
+            FROM charts c
+            JOIN dashboards d ON d.id = c.dashboard_id
+            WHERE c.id = ? AND c.user_id = ?
             """,
             (chart_id, user_id),
         ).fetchone()
@@ -440,8 +789,20 @@ def update_chart_data(user_id: int, chart_id: int, data: list[dict[str, Any]]) -
             return None
         row = conn.execute(
             """
-            SELECT id, dashboard_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at
-            FROM charts WHERE id = ? AND user_id = ?
+            SELECT
+                c.id,
+                d.public_id AS dashboard_public_id,
+                c.title,
+                c.chart_type,
+                c.x_key,
+                c.y_key,
+                c.sql_query,
+                c.explanation,
+                c.data_json,
+                c.created_at
+            FROM charts c
+            JOIN dashboards d ON d.id = c.dashboard_id
+            WHERE c.id = ? AND c.user_id = ?
             """,
             (chart_id, user_id),
         ).fetchone()

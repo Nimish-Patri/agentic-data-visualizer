@@ -145,7 +145,14 @@ class BackendTestCase(unittest.TestCase):
 
         chart_a = client_a.post(f"/api/dashboards/{board_id}/charts", json=chart_payload)
         self.assertEqual(chart_a.status_code, 201)
+        self.assertEqual(chart_a.json()["dashboard_id"], board_id)
         chart_id = chart_a.json()["id"]
+
+        # Public ID must be opaque (not a sequential integer), and malformed/integer IDs return 404.
+        self.assertTrue(db.is_valid_public_id(board_id))
+        self.assertFalse(board_id.isdigit())
+        self.assertEqual(client_a.get("/api/dashboards/1").status_code, 404)
+        self.assertEqual(client_a.get("/api/dashboards/not-a-valid-id!").status_code, 404)
 
         refresh_b = client_b.post(f"/api/charts/{chart_id}/refresh")
         self.assertEqual(refresh_b.status_code, 404)
@@ -157,6 +164,211 @@ class BackendTestCase(unittest.TestCase):
         del_a = client_a.delete(f"/api/dashboards/{board_id}")
         self.assertEqual(del_a.status_code, 200)
         self.assertEqual(client_a.get(f"/api/dashboards/{board_id}").status_code, 404)
+
+    def test_dashboard_description_persistence_and_legacy_migration(self):
+        legacy_db = Path(self.tmpdir.name) / "legacy.db"
+        orig_path = config.APP_DB_PATH
+        try:
+            conn = sqlite3.connect(legacy_db)
+            conn.executescript(
+                """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    google_sub TEXT UNIQUE NOT NULL,
+                    email TEXT NOT NULL,
+                    name TEXT,
+                    picture_url TEXT,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE dashboards (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO users (google_sub, email, name, created_at)
+                    VALUES ('legacy-sub', 'legacy@example.com', 'Legacy', '2026-01-01T00:00:00+00:00');
+                INSERT INTO dashboards (user_id, title, created_at)
+                    VALUES (1, 'Old Board', '2026-01-01T00:00:00+00:00');
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            config.APP_DB_PATH = legacy_db
+            db.init_app_db()
+
+            boards = db.list_dashboards(1)
+            self.assertEqual(len(boards), 1)
+            self.assertEqual(boards[0]["title"], "Old Board")
+            self.assertEqual(boards[0]["description"], "")
+            self.assertTrue(boards[0]["is_owner"])
+            self.assertTrue(db.is_valid_public_id(boards[0]["id"]))
+            self.assertNotEqual(str(boards[0]["id"]), "1")
+
+            updated = db.rename_dashboard(1, boards[0]["id"], "Old Board", "Updated summary")
+            self.assertEqual(updated["description"], "Updated summary")
+            # Omitting description preserves existing value.
+            renamed_only = db.rename_dashboard(1, boards[0]["id"], "New Title")
+            self.assertEqual(renamed_only["title"], "New Title")
+            self.assertEqual(renamed_only["description"], "Updated summary")
+        finally:
+            config.APP_DB_PATH = orig_path
+
+    def test_sanitize_next_path_prevents_open_redirects(self):
+        self.assertEqual(
+            auth.sanitize_next_path("/dashboards/abc123def456_ghi789"),
+            "/dashboards/abc123def456_ghi789",
+        )
+        self.assertEqual(
+            auth.sanitize_next_path("/dashboards/abc123def456_ghi789/add"),
+            "/dashboards/abc123def456_ghi789/add",
+        )
+        bad_paths = [
+            None,
+            "",
+            "https://evil.com",
+            "http://evil.com/dashboards",
+            "//evil.com",
+            "//evil.com/dashboards",
+            "/\\evil.com",
+            "dashboards/abc",
+            "/login",
+            "/login?next=/dashboards",
+            "/api/auth/me",
+            "/dashboards\r\nSet-Cookie: bad=1",
+        ]
+        for raw in bad_paths:
+            with self.subTest(raw=raw):
+                self.assertIsNone(auth.sanitize_next_path(raw))
+
+    def test_dashboard_sharing_and_view_only_permissions(self):
+        client_a = self._client_for("sub-owner", "owner@example.com")
+        client_b = self._client_for("sub-viewer", "viewer@example.com")
+        client_c = self._client_for("sub-other", "other@example.com")
+        viewer = db.get_user_by_email("viewer@example.com")
+
+        created = client_a.post(
+            "/api/dashboards",
+            json={"title": "Q4 Tech", "description": "Mega-cap tracking"},
+        )
+        self.assertEqual(created.status_code, 201)
+        board_id = created.json()["id"]
+        self.assertEqual(created.json()["description"], "Mega-cap tracking")
+        self.assertTrue(created.json()["is_owner"])
+        self.assertEqual(created.json()["access"], "owner")
+        self.assertEqual(created.json()["share_count"], 0)
+
+        chart_payload = {
+            "title": "AAPL Close",
+            "chart_type": "line",
+            "x_key": "date",
+            "y_key": "close",
+            "sql_query": "SELECT date, close FROM prices WHERE ticker = 'AAPL' LIMIT 5",
+            "explanation": "AAPL closing prices",
+            "data": [{"date": "2017-01-01", "close": 102.0}],
+        }
+        chart_resp = client_a.post(f"/api/dashboards/{board_id}/charts", json=chart_payload)
+        self.assertEqual(chart_resp.status_code, 201)
+        chart_id = chart_resp.json()["id"]
+
+        # Validation checks
+        self.assertEqual(
+            client_a.post(f"/api/dashboards/{board_id}/shares", json={"email": "not-an-email"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            client_a.post(f"/api/dashboards/{board_id}/shares", json={"email": "owner@example.com"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            client_a.post(f"/api/dashboards/{board_id}/shares", json={"email": "nobody@example.com"}).status_code,
+            404,
+        )
+
+        # Share with B (case-insensitive email) and C
+        share_b = client_a.post(
+            f"/api/dashboards/{board_id}/shares",
+            json={"email": "VIEWER@EXAMPLE.COM"},
+        )
+        self.assertEqual(share_b.status_code, 201)
+        self.assertEqual(share_b.json()["email"], "viewer@example.com")
+
+        # Duplicate share rejected
+        self.assertEqual(
+            client_a.post(f"/api/dashboards/{board_id}/shares", json={"email": "viewer@example.com"}).status_code,
+            409,
+        )
+
+        # Owner sees share_count = 1 and share list
+        self.assertEqual(client_a.get("/api/dashboards").json()[0]["share_count"], 1)
+        self.assertEqual(len(client_a.get(f"/api/dashboards/{board_id}/shares").json()), 1)
+
+        # Unrelated user C still gets 404 everywhere
+        self.assertEqual(client_c.get(f"/api/dashboards/{board_id}").status_code, 404)
+        self.assertEqual(client_c.get(f"/api/dashboards/{board_id}/shares").status_code, 404)
+        self.assertEqual(
+            client_c.post(f"/api/dashboards/{board_id}/shares", json={"email": "viewer@example.com"}).status_code,
+            404,
+        )
+
+        # Share with C too, verify viewer B does NOT see share_count of others
+        self.assertEqual(
+            client_a.post(f"/api/dashboards/{board_id}/shares", json={"email": "other@example.com"}).status_code,
+            201,
+        )
+        self.assertEqual(client_a.get(f"/api/dashboards/{board_id}").json()["share_count"], 2)
+
+        list_b = client_b.get("/api/dashboards").json()
+        self.assertEqual(len(list_b), 1)
+        self.assertFalse(list_b[0]["is_owner"])
+        self.assertEqual(list_b[0]["access"], "view")
+        self.assertEqual(list_b[0]["description"], "Mega-cap tracking")
+        self.assertEqual(list_b[0]["owner"]["email"], "owner@example.com")
+        self.assertEqual(list_b[0]["chart_count"], 1)
+        self.assertEqual(list_b[0]["share_count"], 0)
+
+        detail_b = client_b.get(f"/api/dashboards/{board_id}")
+        self.assertEqual(detail_b.status_code, 200)
+        self.assertFalse(detail_b.json()["is_owner"])
+        self.assertEqual(detail_b.json()["access"], "view")
+        self.assertEqual(len(detail_b.json()["charts"]), 1)
+        self.assertEqual(detail_b.json()["share_count"], 0)
+
+        # Viewer B is strictly view-only (403 on every mutating / share-management route)
+        self.assertEqual(
+            client_b.patch(f"/api/dashboards/{board_id}", json={"title": "Edited"}).status_code,
+            403,
+        )
+        self.assertEqual(client_b.delete(f"/api/dashboards/{board_id}").status_code, 403)
+        self.assertEqual(
+            client_b.post(f"/api/dashboards/{board_id}/charts", json=chart_payload).status_code,
+            403,
+        )
+        self.assertEqual(client_b.delete(f"/api/charts/{chart_id}").status_code, 403)
+        self.assertEqual(client_b.post(f"/api/charts/{chart_id}/refresh").status_code, 403)
+        self.assertEqual(client_b.get(f"/api/dashboards/{board_id}/shares").status_code, 403)
+        self.assertEqual(
+            client_b.post(f"/api/dashboards/{board_id}/shares", json={"email": "owner@example.com"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client_b.delete(f"/api/dashboards/{board_id}/shares/{viewer['id']}").status_code,
+            403,
+        )
+
+        # Owner revokes B's access -> B immediately gets 404 and disappears from list
+        revoke = client_a.delete(f"/api/dashboards/{board_id}/shares/{viewer['id']}")
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(client_b.get(f"/api/dashboards/{board_id}").status_code, 404)
+        self.assertEqual(client_b.get("/api/dashboards").json(), [])
+
+        # Deleting dashboard cascades cleanly to remaining shares
+        self.assertEqual(client_a.delete(f"/api/dashboards/{board_id}").status_code, 200)
+        self.assertEqual(client_c.get(f"/api/dashboards/{board_id}").status_code, 404)
+        with db.get_app_conn() as conn:
+            remaining = conn.execute("SELECT COUNT(*) FROM dashboard_shares").fetchone()[0]
+        self.assertEqual(remaining, 0)
 
 
 if __name__ == "__main__":

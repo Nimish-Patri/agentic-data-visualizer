@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LayoutGrid, Plus } from 'lucide-react';
 import {
   createDashboard,
@@ -6,15 +6,11 @@ import {
   listDashboards,
   renameDashboard,
 } from '../api';
-import {
-  deleteDashboardDescription,
-  getDashboardDescription,
-  setDashboardDescription,
-} from '../lib/dashboardMeta';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import PageHeader from '../components/layout/PageHeader';
 import DashboardTile from '../components/dashboards/DashboardTile';
 import DashboardModal from '../components/dashboards/DashboardModal';
+import ShareModal from '../components/dashboards/ShareModal';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
 import ErrorBanner from '../components/ui/ErrorBanner';
@@ -23,12 +19,12 @@ import { staggerDelay } from '../lib/format';
 
 export default function Dashboards({ user, onSignOut }) {
   const [dashboards, setDashboards] = useState([]);
-  const [descriptions, setDescriptions] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editingBoard, setEditingBoard] = useState(null);
+  const [sharingBoard, setSharingBoard] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -37,11 +33,6 @@ export default function Dashboards({ user, onSignOut }) {
       .then((data) => {
         if (!active) return;
         setDashboards(data);
-        const map = {};
-        for (const b of data) {
-          map[b.id] = getDashboardDescription(b.id);
-        }
-        setDescriptions(map);
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -54,22 +45,16 @@ export default function Dashboards({ user, onSignOut }) {
     };
   }, []);
 
-  function handleCreatedLocally(created, description) {
+  function handleCreatedLocally(created) {
     setDashboards((prev) => [created, ...prev]);
-    if (description) {
-      setDescriptions((prev) => ({ ...prev, [created.id]: description }));
-    }
   }
 
   async function handleCreateSubmit(title, description) {
     setSubmitting(true);
     setError('');
     try {
-      const created = await createDashboard(title);
-      if (description) {
-        setDashboardDescription(created.id, description);
-      }
-      handleCreatedLocally(created, description);
+      const created = await createDashboard(title, description);
+      handleCreatedLocally(created);
       setCreateOpen(false);
     } catch (err) {
       setError(err.message);
@@ -83,14 +68,10 @@ export default function Dashboards({ user, onSignOut }) {
     setSubmitting(true);
     setError('');
     try {
-      const updated = await renameDashboard(editingBoard.id, title);
-      setDashboardDescription(editingBoard.id, description);
+      const updated = await renameDashboard(editingBoard.id, title, description);
       setDashboards((prev) =>
-        prev.map((d) =>
-          d.id === editingBoard.id ? { ...d, title: updated.title } : d
-        )
+        prev.map((d) => (d.id === editingBoard.id ? { ...d, ...updated } : d))
       );
-      setDescriptions((prev) => ({ ...prev, [editingBoard.id]: description }));
       setEditingBoard(null);
     } catch (err) {
       setError(err.message);
@@ -103,12 +84,19 @@ export default function Dashboards({ user, onSignOut }) {
     setError('');
     try {
       await deleteDashboard(id);
-      deleteDashboardDescription(id);
       setDashboards((prev) => prev.filter((d) => d.id !== id));
     } catch (err) {
       setError(err.message);
     }
   }
+
+  const handleShareCountChange = useCallback((id, shareCount) => {
+    setDashboards((prev) =>
+      prev.map((d) =>
+        d.id === id && d.share_count !== shareCount ? { ...d, share_count: shareCount } : d
+      )
+    );
+  }, []);
 
   const createButton = (
     <Button variant="primary" size="lg" onClick={() => setCreateOpen(true)}>
@@ -153,7 +141,7 @@ export default function Dashboards({ user, onSignOut }) {
               <DashboardTile
                 key={board.id}
                 board={board}
-                description={descriptions[board.id] || ''}
+                onShare={setSharingBoard}
                 onEdit={setEditingBoard}
                 onDelete={handleDelete}
                 style={staggerDelay(idx)}
@@ -175,10 +163,17 @@ export default function Dashboards({ user, onSignOut }) {
         open={Boolean(editingBoard)}
         mode="edit"
         initialTitle={editingBoard?.title || ''}
-        initialDescription={editingBoard ? descriptions[editingBoard.id] || '' : ''}
+        initialDescription={editingBoard?.description || ''}
         submitting={submitting}
         onSubmit={handleEditSubmit}
         onClose={() => setEditingBoard(null)}
+      />
+
+      <ShareModal
+        open={Boolean(sharingBoard)}
+        dashboard={sharingBoard}
+        onClose={() => setSharingBoard(null)}
+        onShareCountChange={handleShareCountChange}
       />
     </WorkspaceLayout>
   );

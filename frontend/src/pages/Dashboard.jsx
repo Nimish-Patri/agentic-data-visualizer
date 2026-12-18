@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { LineChart, Plus } from 'lucide-react';
+import { Eye, LineChart, Plus, Share2, Users } from 'lucide-react';
 import { deleteChart, getDashboard, refreshChart } from '../api';
+import { dashboardAddPath, ROUTES } from '../lib/routes';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import PageHeader from '../components/layout/PageHeader';
 import ChartCard from '../components/charts/ChartCard';
+import ShareModal from '../components/dashboards/ShareModal';
+import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
 import ErrorBanner from '../components/ui/ErrorBanner';
@@ -13,23 +16,30 @@ import { staggerDelay } from '../lib/format';
 
 export default function Dashboard({ user, onSignOut }) {
   const { dashboardId } = useParams();
+  const [loadedBoardId, setLoadedBoardId] = useState(null);
   const [dashboard, setDashboard] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshingId, setRefreshingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const loading = loadedBoardId !== dashboardId;
+  const activeDashboard = loading ? null : dashboard;
 
   useEffect(() => {
     let active = true;
     getDashboard(dashboardId)
       .then((data) => {
-        if (active) setDashboard(data);
+        if (!active) return;
+        setDashboard(data);
+        setError('');
+        setLoadedBoardId(dashboardId);
       })
       .catch((err) => {
-        if (active) setError(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        setDashboard(null);
+        setError(err.message);
+        setLoadedBoardId(dashboardId);
       });
     return () => {
       active = false;
@@ -68,8 +78,33 @@ export default function Dashboard({ user, onSignOut }) {
     }
   }
 
-  const addButton = dashboard && (
-    <Link to={`/d/${dashboardId}/add`}>
+  const handleShareCountChange = useCallback((id, shareCount) => {
+    setDashboard((prev) =>
+      prev && prev.id === id && prev.share_count !== shareCount
+        ? { ...prev, share_count: shareCount }
+        : prev
+    );
+  }, []);
+
+  const isOwner = activeDashboard ? activeDashboard.is_owner !== false : false;
+  const ownerLabel = activeDashboard?.owner?.name || activeDashboard?.owner?.email || '';
+  const visualCountText = activeDashboard
+    ? `${activeDashboard.charts.length} ${
+        activeDashboard.charts.length === 1 ? 'saved SQL visual' : 'saved SQL visuals'
+      }`
+    : '';
+  const headerDescription = activeDashboard
+    ? [
+        activeDashboard.description || null,
+        visualCountText,
+        !isOwner && ownerLabel ? `Shared by ${ownerLabel}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
+
+  const addButton = isOwner && (
+    <Link to={dashboardAddPath(dashboardId)}>
       <Button variant="primary" size="md">
         <Plus className="h-4 w-4" />
         Add visual
@@ -77,69 +112,108 @@ export default function Dashboard({ user, onSignOut }) {
     </Link>
   );
 
+  const menuActions = isOwner ? (
+    <div className="flex items-center gap-2">
+      <Button variant="secondary" size="md" onClick={() => setShareOpen(true)}>
+        <Share2 className="h-4 w-4" />
+        Share
+        {activeDashboard.share_count > 0 && (
+          <span className="font-mono text-xs text-ink-muted">
+            {activeDashboard.share_count}
+          </span>
+        )}
+      </Button>
+      {addButton}
+    </div>
+  ) : null;
+
   return (
     <WorkspaceLayout
       user={user}
       onSignOut={onSignOut}
       breadcrumbs={[
-        { label: 'Dashboards', to: '/' },
-        { label: dashboard ? dashboard.title : 'Board' },
+        { label: 'Dashboards', to: ROUTES.dashboards },
+        { label: activeDashboard ? activeDashboard.title : 'Board' },
       ]}
-      menuActions={addButton}
+      menuActions={menuActions}
     >
       <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
-        {dashboard && (
+        {activeDashboard && (
           <PageHeader
-            title={dashboard.title}
-            description={`${dashboard.charts.length} ${
-              dashboard.charts.length === 1 ? 'saved SQL visual' : 'saved SQL visuals'
-            }`}
+            title={activeDashboard.title}
+            description={headerDescription}
+            actions={
+              !isOwner ? (
+                <Badge tone="neutral" mono={false}>
+                  <Eye className="h-3.5 w-3.5" />
+                  View only
+                </Badge>
+              ) : activeDashboard.share_count > 0 ? (
+                <Badge tone="neutral" mono={false}>
+                  <Users className="h-3.5 w-3.5" />
+                  Shared · {activeDashboard.share_count}
+                </Badge>
+              ) : null
+            }
           />
         )}
 
-        <ErrorBanner message={error} />
+        <ErrorBanner message={loading ? '' : error} />
 
         {loading ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
             <ChartCardSkeleton />
             <ChartCardSkeleton />
           </div>
-        ) : !dashboard ? (
+        ) : !activeDashboard ? (
           <EmptyState
             icon={LineChart}
             title="Dashboard not found"
             description="This board may have been deleted or you do not have access to it."
             action={
-              <Link to="/">
+              <Link to={ROUTES.dashboards}>
                 <Button variant="secondary" size="md">
                   Back to dashboards
                 </Button>
               </Link>
             }
           />
-        ) : dashboard.charts.length === 0 ? (
+        ) : activeDashboard.charts.length === 0 ? (
           <EmptyState
             icon={LineChart}
             title="No visuals on this board"
-            description="Ask a natural-language question or write SQL to add your first chart."
-            action={addButton}
+            description={
+              isOwner
+                ? 'Ask a natural-language question or write SQL to add your first chart.'
+                : 'This shared dashboard does not have any visuals yet.'
+            }
+            action={isOwner ? addButton : null}
           />
         ) : (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            {dashboard.charts.map((chart, idx) => (
+            {activeDashboard.charts.map((chart, idx) => (
               <ChartCard
                 key={chart.id}
                 chart={chart}
                 refreshing={refreshingId === chart.id}
                 deleting={deletingId === chart.id}
-                onRefresh={handleRefresh}
-                onDelete={handleDelete}
+                onRefresh={isOwner ? handleRefresh : undefined}
+                onDelete={isOwner ? handleDelete : undefined}
                 style={staggerDelay(idx)}
               />
             ))}
           </div>
         )}
       </main>
+
+      {isOwner && (
+        <ShareModal
+          open={shareOpen}
+          dashboard={activeDashboard}
+          onClose={() => setShareOpen(false)}
+          onShareCountChange={handleShareCountChange}
+        />
+      )}
     </WorkspaceLayout>
   );
 }
