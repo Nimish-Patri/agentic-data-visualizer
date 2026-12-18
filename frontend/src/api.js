@@ -1,0 +1,96 @@
+async function request(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+    ...options,
+  });
+
+  const text = await res.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { detail: text };
+    }
+  }
+
+  if (!res.ok) {
+    const message = body?.detail || `Request failed (${res.status})`;
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
+  }
+
+  return body;
+}
+
+export function getMe() {
+  return request('/api/auth/me');
+}
+
+export function logout() {
+  return request('/api/auth/logout', { method: 'POST' });
+}
+
+export function getSchema() {
+  return request('/api/schema');
+}
+
+export function listDashboards() {
+  return request('/api/dashboards');
+}
+
+export function createDashboard(title) {
+  return request('/api/dashboards', {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function getDashboard(dashboardId) {
+  return request(`/api/dashboards/${dashboardId}`);
+}
+
+export function renameDashboard(dashboardId, title) {
+  return request(`/api/dashboards/${dashboardId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  });
+}
+
+export function deleteDashboard(dashboardId) {
+  return request(`/api/dashboards/${dashboardId}`, { method: 'DELETE' });
+}
+
+export function saveChart(dashboardId, chart) {
+  return request(`/api/dashboards/${dashboardId}/charts`, {
+    method: 'POST',
+    body: JSON.stringify(chart),
+  });
+}
+
+export function deleteChart(chartId) {
+  return request(`/api/charts/${chartId}`, { method: 'DELETE' });
+}
+
+export function refreshChart(chartId) {
+  return request(`/api/charts/${chartId}/refresh`, { method: 'POST' });
+}
+
+export function sendChat(messages) {
+  return request('/api/chat', {
+    method: 'POST',
+    body: JSON.stringify({ messages }),
+  });
+}
+
+export function runQuery(sqlQuery) {
+  return request('/api/query', {
+    method: 'POST',
+    body: JSON.stringify({ sql_query: sqlQuery }),
+  });
+}

@@ -1,59 +1,223 @@
-import os
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import sqlite3
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List, Dict, Any
-from langchain_core.messages import HumanMessage, AIMessage
+
+import auth
+import config
+import db
 from graph import agent_graph
 
-from dotenv import load_dotenv
-load_dotenv() 
 
-app = FastAPI(title="Agentic Data Visualizer MVP API")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db.init_app_db()
+    db.init_market_db()
+    yield
 
-# Configure CORS so your frontend server doesn't get blocked
+
+app = FastAPI(title="S&P 500 Analytics API", lifespan=lifespan)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"], 
+    allow_origins=[config.FRONTEND_URL],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# 1. Define Request/Response API Formats
+app.include_router(auth.router)
+
+
+class DashboardInput(BaseModel):
+    title: str
+
+
+class ChartCreateInput(BaseModel):
+    title: str
+    chart_type: Literal["line", "bar"]
+    x_key: str
+    y_key: str
+    sql_query: str
+    explanation: str | None = ""
+    data: list[dict[str, Any]]
+
+
 class ChatMessageInput(BaseModel):
-    role: str  # "user" or "assistant"
+    role: Literal["user", "assistant"]
     content: str
 
+
 class ChatRequest(BaseModel):
-    messages: List[ChatMessageInput]
+    messages: list[ChatMessageInput]
+
+
+class QueryRequest(BaseModel):
+    sql_query: str
+
+
+@app.get("/api/schema")
+def get_schema(_user: dict = Depends(auth.get_current_user)):
+    return db.get_market_summary()
+
+
+@app.get("/api/dashboards")
+def list_dashboards(user: dict = Depends(auth.get_current_user)):
+    return db.list_dashboards(user["id"])
+
+
+@app.post("/api/dashboards", status_code=201)
+def create_dashboard(payload: DashboardInput, user: dict = Depends(auth.get_current_user)):
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Dashboard title is required.")
+    return db.create_dashboard(user["id"], title)
+
+
+@app.get("/api/dashboards/{dashboard_id}")
+def get_dashboard(dashboard_id: int, user: dict = Depends(auth.get_current_user)):
+    dashboard = db.get_dashboard_with_charts(user["id"], dashboard_id)
+    if not dashboard:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return dashboard
+
+
+@app.patch("/api/dashboards/{dashboard_id}")
+def rename_dashboard(
+    dashboard_id: int,
+    payload: DashboardInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Dashboard title is required.")
+    updated = db.rename_dashboard(user["id"], dashboard_id, title)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return updated
+
+
+@app.delete("/api/dashboards/{dashboard_id}")
+def delete_dashboard(dashboard_id: int, user: dict = Depends(auth.get_current_user)):
+    if not db.delete_dashboard(user["id"], dashboard_id):
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return {"ok": True}
+
+
+@app.post("/api/dashboards/{dashboard_id}/charts", status_code=201)
+def create_chart(
+    dashboard_id: int,
+    payload: ChartCreateInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Chart title is required.")
+    chart = db.create_chart(
+        user_id=user["id"],
+        dashboard_id=dashboard_id,
+        title=title,
+        chart_type=payload.chart_type,
+        x_key=payload.x_key,
+        y_key=payload.y_key,
+        sql_query=payload.sql_query,
+        explanation=payload.explanation or "",
+        data=payload.data,
+    )
+    if not chart:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return chart
+
+
+@app.delete("/api/charts/{chart_id}")
+def delete_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
+    if not db.delete_chart(user["id"], chart_id):
+        raise HTTPException(status_code=404, detail="Chart not found.")
+    return {"ok": True}
+
+
+@app.post("/api/charts/{chart_id}/refresh")
+def refresh_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
+    chart = db.get_chart(user["id"], chart_id)
+    if not chart:
+        raise HTTPException(status_code=404, detail="Chart not found.")
+    try:
+        result = db.run_readonly_sql(chart["sql_query"])
+    except (ValueError, RuntimeError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    updated = db.update_chart_data(user["id"], chart_id, result["rows"])
+    if not updated:
+        raise HTTPException(status_code=404, detail="Chart not found.")
+    return updated
+
 
 @app.post("/api/chat")
-async def chat_endpoint(payload: ChatRequest):
-    """
-    Receives chat history from the frontend, maps it into LangChain message types,
-    runs it through the LangGraph engine, and returns the updated state.
-    """
-    # Convert incoming standard arrays into rich LangChain Objects
-    graph_messages = []
-    for msg in payload.messages:
-        if msg.role == "user":
-            graph_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == "assistant":
-            graph_messages.append(AIMessage(content=msg.content))
+def chat(payload: ChatRequest, _user: dict = Depends(auth.get_current_user)):
+    if not payload.messages:
+        raise HTTPException(status_code=400, detail="Messages cannot be empty.")
 
-    # Initialize input dict state
-    inputs = {"messages": graph_messages, "chart_config": {}}
-
-    # Run the transaction state smoothly over the graph
-    output_state = agent_graph.invoke(inputs)
-
-    # Return the clean state configuration directly back to React
-    return {
-        "reply": output_state["messages"][-1].content,
-        "chart_config": output_state.get("chart_config", {})
+    initial_state = {
+        "messages": [m.model_dump() for m in payload.messages],
+        "attempts": 0,
+        "sql_query": "",
+        "sql_error": "",
+        "chart_type": "line",
+        "x_key": "",
+        "y_key": "",
+        "title": "",
+        "explanation": "",
+        "rows": [],
+        "columns": [],
+        "truncated": False,
+        "cannot_answer": False,
     }
+    try:
+        output = agent_graph.invoke(initial_state)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to generate chart: {exc}")
+
+    if output.get("cannot_answer"):
+        return {
+            "reply": output.get("explanation") or "I can only answer questions about the S&P 500 dataset.",
+            "chart": None,
+        }
+
+    if output.get("sql_error") or not output.get("sql_query"):
+        return {
+            "reply": output.get("sql_error") or "Unable to run a valid SQL query for that request.",
+            "chart": None,
+        }
+
+    return {
+        "reply": output.get("explanation") or "Query executed.",
+        "chart": {
+            "title": output.get("title") or "Untitled chart",
+            "chart_type": output.get("chart_type") or "line",
+            "x_key": output.get("x_key") or "",
+            "y_key": output.get("y_key") or "",
+            "sql_query": output.get("sql_query") or "",
+            "explanation": output.get("explanation") or "",
+            "rows": output.get("rows") or [],
+            "columns": output.get("columns") or [],
+            "truncated": bool(output.get("truncated")),
+        },
+    }
+
+
+@app.post("/api/query")
+def run_query(payload: QueryRequest, _user: dict = Depends(auth.get_current_user)):
+    try:
+        return db.run_readonly_sql(payload.sql_query)
+    except (ValueError, RuntimeError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

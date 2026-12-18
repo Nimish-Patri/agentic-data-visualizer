@@ -58,3 +58,8 @@ from langgraph.graph.message import add_messages
 class DashboardState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]  # Keeps track of conversational chat history
     chart_config: Dict[str, Any]                          # Structured JSON formatting for the React frontend
+
+### Backend Environment Configuration
+Create a `.env` file inside your backend directory containing your credentials:
+```env
+GITHUB_TOKEN=your_github_personal_access_token_here
