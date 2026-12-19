@@ -51,6 +51,7 @@ _DASHBOARD_OWNER_SELECT = """
         d.title,
         d.description,
         d.created_at,
+        d.updated_at,
         d.user_id AS owner_id,
         u.email AS owner_email,
         u.name AS owner_name,
@@ -205,6 +206,7 @@ def init_app_db() -> None:
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
+                updated_at TEXT,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
@@ -240,6 +242,8 @@ def init_app_db() -> None:
             )
         if "public_id" not in columns:
             conn.execute("ALTER TABLE dashboards ADD COLUMN public_id TEXT")
+        if "updated_at" not in columns:
+            conn.execute("ALTER TABLE dashboards ADD COLUMN updated_at TEXT")
 
         chart_columns = {
             row["name"]
@@ -527,6 +531,7 @@ def _serialize_dashboard_row(row: sqlite3.Row) -> dict[str, Any]:
         "title": row["title"],
         "description": row["description"] or "",
         "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
         "chart_count": row["chart_count"],
         "is_owner": is_owner,
         "access": "owner" if is_owner else "view",
@@ -723,6 +728,13 @@ def get_chart_access(user_id: int, chart_id: int) -> str | None:
     return _resolve_access(row, user_id)
 
 
+def _touch_dashboard(conn: sqlite3.Connection, dashboard_internal_id: int) -> None:
+    conn.execute(
+        "UPDATE dashboards SET updated_at = ? WHERE id = ?",
+        (utc_now(), dashboard_internal_id),
+    )
+
+
 def list_dashboards(user_id: int) -> list[dict[str, Any]]:
     with get_app_conn() as conn:
         rows = conn.execute(
@@ -732,6 +744,7 @@ def list_dashboards(user_id: int) -> list[dict[str, Any]]:
                 d.title,
                 d.description,
                 d.created_at,
+                d.updated_at,
                 d.user_id AS owner_id,
                 u.email AS owner_email,
                 u.name AS owner_name,
@@ -783,6 +796,7 @@ def get_dashboard_with_charts(user_id: int, public_id: str) -> dict[str, Any] | 
                 d.title,
                 d.description,
                 d.created_at,
+                d.updated_at,
                 d.user_id AS owner_id,
                 u.email AS owner_email,
                 u.name AS owner_name,
@@ -823,18 +837,20 @@ def rename_dashboard(
     if not is_valid_public_id(public_id):
         return None
     with get_app_conn() as conn:
-        if description is None:
-            cur = conn.execute(
-                "UPDATE dashboards SET title = ? WHERE public_id = ? AND user_id = ?",
-                (title, public_id, user_id),
-            )
-        else:
-            cur = conn.execute(
-                "UPDATE dashboards SET title = ?, description = ? WHERE public_id = ? AND user_id = ?",
-                (title, description.strip(), public_id, user_id),
-            )
-        if cur.rowcount == 0:
+        existing = conn.execute(
+            "SELECT title, description FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
+        ).fetchone()
+        if not existing:
             return None
+        new_description = (
+            existing["description"] or "" if description is None else description.strip()
+        )
+        if title != existing["title"] or new_description != (existing["description"] or ""):
+            conn.execute(
+                "UPDATE dashboards SET title = ?, description = ?, updated_at = ? WHERE public_id = ? AND user_id = ?",
+                (title, new_description, utc_now(), public_id, user_id),
+            )
         row = conn.execute(
             f"{_DASHBOARD_OWNER_SELECT} WHERE d.public_id = ? AND d.user_id = ?",
             (public_id, user_id),
@@ -990,6 +1006,7 @@ def create_chart(
                 utc_now(),
             ),
         )
+        _touch_dashboard(conn, dash["id"])
         row = conn.execute(f"{_CHART_SELECT} WHERE c.id = ?", (cur.lastrowid,)).fetchone()
     return _serialize_chart_row(row)
 
@@ -1064,6 +1081,7 @@ def update_chart(
             f"{_CHART_SELECT} WHERE c.id = ? AND c.user_id = ?",
             (chart_id, user_id),
         ).fetchone()
+        _touch_dashboard(conn, existing["dashboard_id"])
     return _serialize_chart_row(row)
 
 
@@ -1116,7 +1134,17 @@ def update_dashboard_layout(
             )
 
         normalized = _normalize_dashboard_layout(merged)
+        before = {
+            row["id"]: (row["grid_x"], row["grid_y"], row["grid_w"], row["grid_h"])
+            for row in existing_rows
+        }
+        after = {
+            item["chart_id"]: (item["x"], item["y"], item["w"], item["h"])
+            for item in normalized
+        }
         _persist_normalized_layout(conn, dash["id"], user_id, normalized)
+        if after != before:
+            _touch_dashboard(conn, dash["id"])
     return normalized
 
 
@@ -1161,6 +1189,8 @@ def reorder_charts(user_id: int, public_id: str, chart_ids: list[int]) -> list[i
             """,
             updates,
         )
+        if ordered_ids != existing_ids:
+            _touch_dashboard(conn, dash["id"])
     return ordered_ids
 
 
@@ -1203,6 +1233,7 @@ def delete_chart(user_id: int, chart_id: int) -> bool:
                 ]
             )
             _persist_normalized_layout(conn, dashboard_internal_id, user_id, normalized)
+        _touch_dashboard(conn, dashboard_internal_id)
     return True
 
 

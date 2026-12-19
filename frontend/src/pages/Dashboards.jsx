@@ -29,6 +29,12 @@ export default function Dashboards({ user, onSignOut }) {
   const [editingBoard, setEditingBoard] = useState(null);
   const [sharingBoard, setSharingBoard] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -76,6 +82,7 @@ export default function Dashboards({ user, onSignOut }) {
       setDashboards((prev) =>
         prev.map((d) => (d.id === editingBoard.id ? { ...d, ...updated } : d))
       );
+      setNow(Date.now());
       setEditingBoard(null);
     } catch (err) {
       setError(err.message);
@@ -145,6 +152,7 @@ export default function Dashboards({ user, onSignOut }) {
               <DashboardTile
                 key={board.id}
                 board={board}
+                now={now}
                 onShare={setSharingBoard}
                 onEdit={setEditingBoard}
                 onDelete={handleDelete}
