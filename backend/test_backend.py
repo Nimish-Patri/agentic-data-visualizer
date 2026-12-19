@@ -834,6 +834,37 @@ class BackendTestCase(unittest.TestCase):
         self.assertEqual(client.delete(f"/api/charts/{c2}").status_code, 200)
         self.assertIsNotNone(get_updated_at())
 
+    def test_dashboards_ordered_by_most_recently_opened(self):
+        owner = self._client_for("sub-order-owner", "order-owner@example.com")
+        viewer_user = db.upsert_user("sub-order-viewer", "order-viewer@example.com", "Viewer", None)
+        viewer = TestClient(main.app, cookies={"session": auth.create_session_token(viewer_user["id"])})
+
+        b1 = owner.post("/api/dashboards", json={"title": "First"}).json()["id"]
+        b2 = owner.post("/api/dashboards", json={"title": "Second"}).json()["id"]
+        b3 = owner.post("/api/dashboards", json={"title": "Third"}).json()["id"]
+
+        # Unopened dashboards default to newest created first.
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b3, b2, b1])
+
+        # Opening an older dashboard moves it to the top without marking it edited.
+        opened = owner.get(f"/api/dashboards/{b1}").json()
+        self.assertIsNone(opened["updated_at"])
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b1, b3, b2])
+
+        # Re-opening another moves that one to the top.
+        owner.get(f"/api/dashboards/{b2}")
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b2, b1, b3])
+
+        # View tracking is per user for shared dashboards.
+        owner.post(f"/api/dashboards/{b3}/shares", json={"email": "order-viewer@example.com"})
+        owner.post(f"/api/dashboards/{b1}/shares", json={"email": "order-viewer@example.com"})
+        self.assertEqual([d["id"] for d in viewer.get("/api/dashboards").json()], [b3, b1])
+
+        viewer.get(f"/api/dashboards/{b1}")
+        self.assertEqual([d["id"] for d in viewer.get("/api/dashboards").json()], [b1, b3])
+        # Owner's order is unaffected by viewer opening b1.
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b2, b1, b3])
+
 
 if __name__ == "__main__":
     unittest.main()
