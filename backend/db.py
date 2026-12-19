@@ -222,6 +222,15 @@ def init_app_db() -> None:
                 FOREIGN KEY(shared_with_user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS dashboard_views (
+                user_id INTEGER NOT NULL,
+                dashboard_id INTEGER NOT NULL,
+                last_opened_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, dashboard_id),
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE
+            );
+
             CREATE INDEX IF NOT EXISTS idx_dashboard_shares_recipient
                 ON dashboard_shares (shared_with_user_id);
             CREATE INDEX IF NOT EXISTS idx_dashboard_shares_dashboard
@@ -761,10 +770,12 @@ def list_dashboards(user_id: int) -> list[dict[str, Any]]:
             JOIN users u ON u.id = d.user_id
             LEFT JOIN dashboard_shares ds
                 ON ds.dashboard_id = d.id AND ds.shared_with_user_id = ?
+            LEFT JOIN dashboard_views dv
+                ON dv.dashboard_id = d.id AND dv.user_id = ?
             WHERE d.user_id = ? OR ds.shared_with_user_id = ?
-            ORDER BY is_owner DESC, d.id DESC
+            ORDER BY COALESCE(dv.last_opened_at, d.created_at) DESC, d.id DESC
             """,
-            (user_id, user_id, user_id, user_id, user_id),
+            (user_id, user_id, user_id, user_id, user_id, user_id),
         ).fetchall()
     return [_serialize_dashboard_row(r) for r in rows]
 
@@ -819,6 +830,14 @@ def get_dashboard_with_charts(user_id: int, public_id: str) -> dict[str, Any] | 
         ).fetchone()
         if not dash:
             return None
+        conn.execute(
+            """
+            INSERT INTO dashboard_views (user_id, dashboard_id, last_opened_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id, dashboard_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
+            """,
+            (user_id, dash["internal_id"], utc_now()),
+        )
         charts = conn.execute(
             f"{_CHART_SELECT} WHERE c.dashboard_id = ? AND c.user_id = ? ORDER BY c.position ASC, c.id ASC",
             (dash["internal_id"], dash["owner_id"]),
