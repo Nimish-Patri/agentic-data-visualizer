@@ -726,6 +726,114 @@ class BackendTestCase(unittest.TestCase):
             404,
         )
 
+    def test_dashboard_updated_at_tracking(self):
+        client = self._client_for("sub-ts", "ts@example.com")
+
+        # Fresh dashboard has updated_at = None.
+        created = client.post("/api/dashboards", json={"title": "Fresh Board", "description": "Init"})
+        self.assertEqual(created.status_code, 201)
+        board = created.json()
+        board_id = board["id"]
+        self.assertIsNone(board["updated_at"])
+
+        # Saving identical title and description does not mark it edited.
+        noop = client.patch(f"/api/dashboards/{board_id}", json={"title": "Fresh Board", "description": "Init"})
+        self.assertEqual(noop.status_code, 200)
+        self.assertIsNone(noop.json()["updated_at"])
+
+        # Updating description marks it edited.
+        renamed = client.patch(f"/api/dashboards/{board_id}", json={"title": "Fresh Board", "description": "Updated"})
+        self.assertEqual(renamed.status_code, 200)
+        self.assertIsNotNone(renamed.json()["updated_at"])
+
+        # Reset updated_at to verify chart mutations also touch updated_at.
+        def reset_updated_at():
+            with db.get_app_conn() as conn:
+                conn.execute("UPDATE dashboards SET updated_at = NULL WHERE public_id = ?", (board_id,))
+
+        def get_updated_at():
+            return client.get(f"/api/dashboards/{board_id}").json()["updated_at"]
+
+        def add_chart(title):
+            resp = client.post(
+                f"/api/dashboards/{board_id}/charts",
+                json={
+                    "title": title,
+                    "chart_type": "line",
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                    "explanation": "",
+                    "data": [{"date": "2017-01-01", "close": 100.0}],
+                },
+            )
+            self.assertEqual(resp.status_code, 201)
+            return resp.json()["id"]
+
+        # Adding charts touches updated_at.
+        reset_updated_at()
+        c1 = add_chart("Chart 1")
+        self.assertIsNotNone(get_updated_at())
+        c2 = add_chart("Chart 2")
+
+        # Updating a chart touches updated_at.
+        reset_updated_at()
+        upd = client.put(
+            f"/api/charts/{c1}",
+            json={
+                "title": "Chart 1 Updated",
+                "chart_type": "bar",
+                "x_key": "date",
+                "y_key": "close",
+                "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                "explanation": "",
+                "data": [{"date": "2017-01-01", "close": 100.0}],
+            },
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertIsNotNone(get_updated_at())
+
+        # No-op reorder does not touch updated_at; real reorder does.
+        reset_updated_at()
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/charts/order", json={"chart_ids": [c1, c2]}).status_code,
+            200,
+        )
+        self.assertIsNone(get_updated_at())
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/charts/order", json={"chart_ids": [c2, c1]}).status_code,
+            200,
+        )
+        self.assertIsNotNone(get_updated_at())
+
+        # Layout change touches updated_at; identical layout does not.
+        current_charts = client.get(f"/api/dashboards/{board_id}").json()["charts"]
+        current_items = [
+            {"chart_id": c["id"], **c["layout"]}
+            for c in current_charts
+        ]
+        reset_updated_at()
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/layout", json={"items": current_items}).status_code,
+            200,
+        )
+        self.assertIsNone(get_updated_at())
+
+        resized_items = [
+            {"chart_id": current_items[0]["chart_id"], "x": 0, "y": 0, "w": 12, "h": 6},
+            current_items[1],
+        ]
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/layout", json={"items": resized_items}).status_code,
+            200,
+        )
+        self.assertIsNotNone(get_updated_at())
+
+        # Deleting a chart touches updated_at.
+        reset_updated_at()
+        self.assertEqual(client.delete(f"/api/charts/{c2}").status_code, 200)
+        self.assertIsNotNone(get_updated_at())
+
 
 if __name__ == "__main__":
     unittest.main()
