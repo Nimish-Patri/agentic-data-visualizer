@@ -403,20 +403,21 @@ html.theme-transitioning *::after {
 
 .fb-create-squiggle-layer {
   position: absolute;
-  inset: -14% -8%;
-  width: 116%;
-  height: 128%;
+  inset: -26% -30%;
+  width: 150%;
+  height: 120%;
   pointer-events: none;
   z-index: 0;
-  animation: create-squiggle-drift 8s ease-in-out infinite;
+  animation: create-squiggle-drift 18s ease-in-out infinite;
 }
 
 .fb-create-ribbon {
-  animation: create-ribbon-flow 6s ease-in-out infinite;
+  translate: 28px 12px;
+  animation: create-ribbon-flow 10s ease-in-out infinite;
 }
 
 .fb-create-ribbon-alt {
-  animation: create-ribbon-flow 9s ease-in-out infinite reverse;
+  animation: create-ribbon-flow 8s ease-in-out infinite reverse;
 }
 
 .sql-drawer {

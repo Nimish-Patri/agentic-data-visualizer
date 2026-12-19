@@ -29,8 +29,8 @@ export default function DashboardTile({
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-linear-to-r ${
           isOwner
-            ? 'from-accent/70 via-accent-2/40 to-transparent'
-            : 'from-line-strong via-line to-transparent'
+            ? 'from-accent/65 via-accent-2/75 to-accent-2'
+            : 'from-line via-line-strong/80 to-line-strong'
         } opacity-65 transition-opacity duration-200 group-hover:opacity-100`}
         aria-hidden="true"
       />
