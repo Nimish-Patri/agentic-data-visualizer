@@ -7,6 +7,7 @@ export default function ConfirmButton({
   label = 'Delete',
   confirmLabel = 'Confirm delete',
   disabled = false,
+  alwaysDanger = false,
 }) {
   const [armed, setArmed] = useState(false);
 
@@ -18,10 +19,15 @@ export default function ConfirmButton({
 
   if (armed) {
     return (
-      <div className="inline-flex items-center gap-0.5 rounded-md border border-danger/35 bg-danger/10 p-0.5 animate-fade-in">
+      <div
+        className="inline-flex items-center gap-0.5 rounded-md border border-danger/35 bg-danger/10 p-0.5 animate-fade-in"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
         <button
           type="button"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
             setArmed(false);
             onConfirm();
           }}
@@ -34,7 +40,10 @@ export default function ConfirmButton({
         </button>
         <button
           type="button"
-          onClick={() => setArmed(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setArmed(false);
+          }}
           aria-label="Cancel delete"
           className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink"
         >
@@ -44,12 +53,34 @@ export default function ConfirmButton({
     );
   }
 
+  if (alwaysDanger) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setArmed(true);
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+        disabled={disabled}
+        aria-label={label}
+        title={label}
+        className="fb-interactive inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-danger/35 bg-danger/10 text-danger hover:border-danger/55 hover:bg-danger/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/60 disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    );
+  }
+
   return (
     <IconButton
       label={label}
       tone="danger"
       disabled={disabled}
-      onClick={() => setArmed(true)}
+      onClick={(e) => {
+        e.stopPropagation();
+        setArmed(true);
+      }}
     >
       <Trash2 className="h-3.5 w-3.5" />
     </IconButton>

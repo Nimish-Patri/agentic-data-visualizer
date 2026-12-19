@@ -1,2 +1,2 @@
 dev:
-	uvicorn main:app --reload --host 127.0.0.1 --port 8000
+	. .venv/bin/activate && uvicorn main:app --reload --host 127.0.0.1 --port 8000

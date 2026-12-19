@@ -70,6 +70,7 @@ _CREATE_CHARTS_SQL = f"""
         sql_query TEXT NOT NULL,
         explanation TEXT,
         data_json TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
         FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -117,6 +118,16 @@ def _migrate_charts_check_constraint(conn: sqlite3.Connection) -> None:
     conn.commit()
     conn.execute("PRAGMA foreign_keys = OFF;")
     try:
+        chart_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(charts)").fetchall()
+        }
+        has_position = "position" in chart_columns
+        insert_cols = (
+            "id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, position, created_at"
+            if has_position
+            else "id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at"
+        )
         conn.executescript(
             f"""
             BEGIN;
@@ -131,12 +142,13 @@ def _migrate_charts_check_constraint(conn: sqlite3.Connection) -> None:
                 sql_query TEXT NOT NULL,
                 explanation TEXT,
                 data_json TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
             );
-            INSERT INTO charts_new (id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at)
-            SELECT id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at
+            INSERT INTO charts_new ({insert_cols})
+            SELECT {insert_cols}
             FROM charts;
             DROP TABLE charts;
             ALTER TABLE charts_new RENAME TO charts;
@@ -205,6 +217,28 @@ def init_app_db() -> None:
             )
         if "public_id" not in columns:
             conn.execute("ALTER TABLE dashboards ADD COLUMN public_id TEXT")
+
+        chart_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(charts)").fetchall()
+        }
+        if "position" not in chart_columns:
+            conn.execute(
+                "ALTER TABLE charts ADD COLUMN position INTEGER NOT NULL DEFAULT 0"
+            )
+            dash_ids = conn.execute(
+                "SELECT DISTINCT dashboard_id FROM charts"
+            ).fetchall()
+            for d_row in dash_ids:
+                c_rows = conn.execute(
+                    "SELECT id FROM charts WHERE dashboard_id = ? ORDER BY id ASC",
+                    (d_row["dashboard_id"],),
+                ).fetchall()
+                for idx, c_row in enumerate(c_rows):
+                    conn.execute(
+                        "UPDATE charts SET position = ? WHERE id = ?",
+                        (idx, c_row["id"]),
+                    )
 
         missing_ids = conn.execute(
             "SELECT id FROM dashboards WHERE public_id IS NULL OR public_id = ''"
@@ -600,7 +634,7 @@ def get_dashboard_with_charts(user_id: int, public_id: str) -> dict[str, Any] | 
         if not dash:
             return None
         charts = conn.execute(
-            f"{_CHART_SELECT} WHERE c.dashboard_id = ? AND c.user_id = ? ORDER BY c.id ASC",
+            f"{_CHART_SELECT} WHERE c.dashboard_id = ? AND c.user_id = ? ORDER BY c.position ASC, c.id ASC",
             (dash["internal_id"], dash["owner_id"]),
         ).fetchall()
     result = _serialize_dashboard_row(dash)
@@ -741,10 +775,15 @@ def create_chart(
         ).fetchone()
         if not dash:
             return None
+        pos_row = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM charts WHERE dashboard_id = ?",
+            (dash["id"],),
+        ).fetchone()
+        next_pos = pos_row["next_pos"] if pos_row else 0
         cur = conn.execute(
             """
-            INSERT INTO charts (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO charts (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, position, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dash["id"],
@@ -756,11 +795,80 @@ def create_chart(
                 sql_query,
                 explanation,
                 json.dumps(data),
+                next_pos,
                 utc_now(),
             ),
         )
         row = conn.execute(f"{_CHART_SELECT} WHERE c.id = ?", (cur.lastrowid,)).fetchone()
     return _serialize_chart_row(row)
+
+
+def update_chart(
+    user_id: int,
+    chart_id: int,
+    title: str,
+    chart_type: str,
+    x_key: str,
+    y_key: str,
+    sql_query: str,
+    explanation: str | None,
+    data: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    with get_app_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE charts
+            SET title = ?, chart_type = ?, x_key = ?, y_key = ?, sql_query = ?, explanation = ?, data_json = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                title,
+                chart_type,
+                x_key,
+                y_key,
+                sql_query,
+                explanation,
+                json.dumps(data),
+                chart_id,
+                user_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute(
+            f"{_CHART_SELECT} WHERE c.id = ? AND c.user_id = ?",
+            (chart_id, user_id),
+        ).fetchone()
+    return _serialize_chart_row(row)
+
+
+def reorder_charts(user_id: int, public_id: str, chart_ids: list[int]) -> list[int] | None:
+    if not is_valid_public_id(public_id):
+        return None
+    with get_app_conn() as conn:
+        dash = conn.execute(
+            "SELECT id FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
+        ).fetchone()
+        if not dash:
+            return None
+
+        existing_rows = conn.execute(
+            "SELECT id FROM charts WHERE dashboard_id = ? AND user_id = ? ORDER BY position ASC, id ASC",
+            (dash["id"], user_id),
+        ).fetchall()
+        existing_ids = [row["id"] for row in existing_rows]
+        existing_set = set(existing_ids)
+
+        requested = [cid for cid in dict.fromkeys(chart_ids) if cid in existing_set]
+        requested_set = set(requested)
+        ordered_ids = requested + [cid for cid in existing_ids if cid not in requested_set]
+
+        conn.executemany(
+            "UPDATE charts SET position = ? WHERE id = ? AND dashboard_id = ? AND user_id = ?",
+            [(position, cid, dash["id"], user_id) for position, cid in enumerate(ordered_ids)],
+        )
+    return ordered_ids
 
 
 def delete_chart(user_id: int, chart_id: int) -> bool:

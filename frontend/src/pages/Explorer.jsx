@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { Code, Eye, LineChart, Save } from 'lucide-react';
-import { getDashboard, getSchema, runQuery, saveChart, sendChat } from '../api';
+import { getChart, getDashboard, getSchema, runQuery, saveChart, sendChat, updateChart } from '../api';
 import { dashboardPath, ROUTES } from '../lib/routes';
 import { pickChartKeys } from '../lib/format';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
@@ -19,27 +19,46 @@ const INITIAL_MESSAGE = {
 };
 
 export default function Explorer({ user, onSignOut }) {
-  const { dashboardId } = useParams();
+  const { dashboardId, chartId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
+  const isEditMode = Boolean(chartId);
+  const stateChart =
+    isEditMode &&
+    location.state?.chart &&
+    String(location.state.chart.id) === String(chartId) &&
+    location.state.chart.dashboard_id === dashboardId
+      ? location.state.chart
+      : null;
 
   const [schema, setSchema] = useState(null);
   const [board, setBoard] = useState(null);
   const [loadedBoardId, setLoadedBoardId] = useState(null);
-  const [messages, setMessages] = useState([INITIAL_MESSAGE]);
+  const [chartError, setChartError] = useState(false);
+  const [messages, setMessages] = useState(() =>
+    stateChart
+      ? [
+          {
+            role: 'assistant',
+            content: `Loaded "${stateChart.title}". Ask a follow-up question to refine the SQL or visual, or edit the SQL directly.`,
+          },
+        ]
+      : [INITIAL_MESSAGE]
+  );
   const boardLoading = loadedBoardId !== dashboardId;
   const activeBoard = boardLoading ? null : board;
   const [input, setInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState('visual');
-  const [title, setTitle] = useState('');
-  const [chartType, setChartType] = useState('line');
-  const [xKey, setXKey] = useState('');
-  const [yKey, setYKey] = useState('');
-  const [explanation, setExplanation] = useState('');
-  const [rows, setRows] = useState([]);
+  const [title, setTitle] = useState(stateChart?.title || '');
+  const [chartType, setChartType] = useState(stateChart?.chart_type || 'line');
+  const [xKey, setXKey] = useState(stateChart?.x_key || '');
+  const [yKey, setYKey] = useState(stateChart?.y_key || '');
+  const [explanation, setExplanation] = useState(stateChart?.explanation || '');
+  const [rows, setRows] = useState(stateChart?.data || []);
   const [truncated, setTruncated] = useState(false);
-  const [sqlText, setSqlText] = useState('');
+  const [sqlText, setSqlText] = useState(stateChart?.sql_query || '');
 
   const [sqlRunning, setSqlRunning] = useState(false);
   const [sqlError, setSqlError] = useState('');
@@ -64,10 +83,37 @@ export default function Explorer({ user, onSignOut }) {
         if (active) setSchema(data);
       })
       .catch(() => {});
+    if (isEditMode && !stateChart) {
+      getChart(chartId)
+        .then((chart) => {
+          if (!active) return;
+          if (chart.dashboard_id !== dashboardId) {
+            setChartError(true);
+            return;
+          }
+          setChartError(false);
+          setTitle(chart.title || '');
+          setChartType(chart.chart_type || 'line');
+          setXKey(chart.x_key || '');
+          setYKey(chart.y_key || '');
+          setExplanation(chart.explanation || '');
+          setRows(chart.data || []);
+          setSqlText(chart.sql_query || '');
+          setMessages([
+            {
+              role: 'assistant',
+              content: `Loaded "${chart.title}". Ask a follow-up question to refine the SQL or visual, or edit the SQL directly.`,
+            },
+          ]);
+        })
+        .catch(() => {
+          if (active) setChartError(true);
+        });
+    }
     return () => {
       active = false;
     };
-  }, [dashboardId]);
+  }, [dashboardId, chartId, isEditMode, stateChart]);
 
   async function submitPrompt(text) {
     const content = text.trim();
@@ -127,16 +173,21 @@ export default function Explorer({ user, onSignOut }) {
     if (!title.trim() || !sqlText.trim() || rows.length === 0 || saving) return;
     setSaving(true);
     setSaveError('');
+    const payload = {
+      title: title.trim(),
+      chart_type: chartType,
+      x_key: xKey,
+      y_key: yKey,
+      sql_query: sqlText.trim(),
+      explanation,
+      data: rows,
+    };
     try {
-      await saveChart(dashboardId, {
-        title: title.trim(),
-        chart_type: chartType,
-        x_key: xKey,
-        y_key: yKey,
-        sql_query: sqlText.trim(),
-        explanation,
-        data: rows,
-      });
+      if (isEditMode) {
+        await updateChart(chartId, payload);
+      } else {
+        await saveChart(dashboardId, payload);
+      }
       navigate(dashboardPath(dashboardId));
     } catch (err) {
       setSaveError(err.message);
@@ -146,8 +197,9 @@ export default function Explorer({ user, onSignOut }) {
 
   const canSave = rows.length > 0 && Boolean(title.trim()) && Boolean(sqlText.trim()) && !saving;
 
-  if (!boardLoading && (!activeBoard || activeBoard.is_owner === false)) {
+  if (!boardLoading && (!activeBoard || activeBoard.is_owner === false || (isEditMode && chartError))) {
     const isShared = Boolean(activeBoard && activeBoard.is_owner === false);
+    const isMissingChart = Boolean(activeBoard && !isShared && isEditMode && chartError);
     return (
       <WorkspaceLayout
         user={user}
@@ -155,22 +207,30 @@ export default function Explorer({ user, onSignOut }) {
         breadcrumbs={[
           { label: 'Dashboards', to: ROUTES.dashboards },
           { label: activeBoard ? activeBoard.title : 'Board', to: activeBoard ? dashboardPath(dashboardId) : ROUTES.dashboards },
-          { label: 'Add visual' },
+          { label: isEditMode ? 'Edit visual' : 'Add visual' },
         ]}
       >
         <main className="mx-auto w-full max-w-4xl px-5 py-12 sm:px-8">
           <EmptyState
             icon={isShared ? Eye : LineChart}
-            title={isShared ? 'View-only dashboard' : 'Dashboard not found'}
+            title={
+              isShared
+                ? 'View-only dashboard'
+                : isMissingChart
+                  ? 'Visual not found'
+                  : 'Dashboard not found'
+            }
             description={
               isShared
                 ? 'Only the owner can add or edit visuals on this dashboard.'
-                : 'This board may have been deleted or you do not have access to it.'
+                : isMissingChart
+                  ? 'This visual may have been deleted or does not belong to this dashboard.'
+                  : 'This board may have been deleted or you do not have access to it.'
             }
             action={
-              <Link to={isShared ? dashboardPath(dashboardId) : ROUTES.dashboards}>
+              <Link to={isShared || isMissingChart ? dashboardPath(dashboardId) : ROUTES.dashboards}>
                 <Button variant="secondary" size="md">
-                  {isShared ? 'Back to dashboard' : 'Back to dashboards'}
+                  {isShared || isMissingChart ? 'Back to dashboard' : 'Back to dashboards'}
                 </Button>
               </Link>
             }
@@ -188,7 +248,7 @@ export default function Explorer({ user, onSignOut }) {
       breadcrumbs={[
         { label: 'Dashboards', to: ROUTES.dashboards },
         { label: activeBoard ? activeBoard.title : 'Board', to: dashboardPath(dashboardId) },
-        { label: 'Add visual' },
+        { label: isEditMode ? 'Edit visual' : 'Add visual' },
       ]}
     >
       <div className="grid flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -251,7 +311,7 @@ export default function Explorer({ user, onSignOut }) {
                 disabled={!canSave}
               >
                 {!saving && <Save className="h-4 w-4" />}
-                {saving ? 'Saving' : 'Save'}
+                {saving ? 'Saving' : isEditMode ? 'Save changes' : 'Save'}
               </Button>
             </div>
           </div>
