@@ -11,7 +11,7 @@ export default function BrandMark({ showWordmark = true, size = 'md', className 
     <span className={`inline-flex items-center gap-2.5 leading-none select-none ${className}`}>
       <img
         src="/logo.svg"
-        alt={showWordmark ? '' : 'Framewise'}
+        alt={showWordmark ? '' : 'Framespace'}
         width={dim}
         height={dim}
         draggable={false}
@@ -22,7 +22,7 @@ export default function BrandMark({ showWordmark = true, size = 'md', className 
         <span
           className={`font-display block translate-y-[0.5px] font-bold leading-none tracking-tight text-ink ${text}`}
         >
-          Framewise
+          Framespace
         </span>
       )}
     </span>
