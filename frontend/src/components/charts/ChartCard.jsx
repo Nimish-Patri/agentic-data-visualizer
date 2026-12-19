@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GripVertical, Pencil } from 'lucide-react';
+import { GripVertical } from 'lucide-react';
 import Pane from '../ui/Pane';
 import ChartToolbar from './ChartToolbar';
 import ChartPlot from './ChartPlot';
@@ -16,6 +16,7 @@ export default function ChartCard({
   dragging = false,
   dragOver = false,
   onEdit,
+  onChangeType,
   onRefresh,
   onDelete,
   onDragStart,
@@ -27,7 +28,17 @@ export default function ChartCard({
 }) {
   const [sqlOpen, setSqlOpen] = useState(false);
   const [viewType, setViewType] = useState(null);
-  const activeType = viewType || chart.chart_type || 'line';
+  const activeType = onChangeType
+    ? chart.chart_type || 'line'
+    : viewType || chart.chart_type || 'line';
+
+  function handleChangeType(nextType) {
+    if (onChangeType) {
+      onChangeType(nextType);
+    } else {
+      setViewType(nextType);
+    }
+  }
 
   function handleCardClick() {
     if (editMode && onEdit) {
@@ -90,28 +101,19 @@ export default function ChartCard({
         </div>
 
         {editMode ? (
-          <div className="flex shrink-0 items-center gap-2">
-            <span
-              title="Edit visual"
-              aria-hidden="true"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/40 bg-accent/10 text-accent transition-colors group-hover:border-accent/60 group-hover:bg-accent/15"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-            </span>
-            {onDelete && (
-              <ConfirmButton
-                label="Delete chart"
-                confirmLabel="Confirm delete chart"
-                onConfirm={() => onDelete(chart.id)}
-                disabled={deleting}
-                alwaysDanger
-              />
-            )}
-          </div>
+          onDelete && (
+            <ConfirmButton
+              label="Delete chart"
+              confirmLabel="Confirm delete chart"
+              onConfirm={() => onDelete(chart.id)}
+              disabled={deleting}
+              alwaysDanger
+            />
+          )
         ) : (
           <ChartToolbar
             chartType={activeType}
-            onChangeType={setViewType}
+            onChangeType={handleChangeType}
             onRefresh={onRefresh ? () => onRefresh(chart.id) : undefined}
             refreshing={refreshing}
             sqlOpen={sqlOpen}
