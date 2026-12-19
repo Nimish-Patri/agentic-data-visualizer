@@ -7,7 +7,7 @@ import MenuBar from './MenuBar';
 import Sidebar from './Sidebar';
 import DashboardModal from '../dashboards/DashboardModal';
 
-const SIDEBAR_KEY = 'framewise-sidebar-collapsed';
+const SIDEBAR_KEY = 'framespace-sidebar-collapsed';
 
 function readCollapsedState() {
   try {

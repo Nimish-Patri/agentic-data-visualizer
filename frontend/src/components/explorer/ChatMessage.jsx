@@ -11,7 +11,7 @@ export default function ChatMessage({ message }) {
         }`}
       >
         {!isUser && (
-          <div className="type-section mb-1.5 text-accent">Framewise SQL</div>
+          <div className="type-section mb-1.5 text-accent">Framespace SQL</div>
         )}
         <p className="whitespace-pre-wrap break-words">{message.content}</p>
       </div>

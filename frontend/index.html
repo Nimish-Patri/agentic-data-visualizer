@@ -15,7 +15,7 @@
     <script>
       (function () {
         try {
-          var saved = sessionStorage.getItem('framewise-theme');
+          var saved = sessionStorage.getItem('framespace-theme');
           var theme = saved === 'light' || saved === 'dark' ? saved : 'dark';
           document.documentElement.setAttribute('data-theme', theme);
         } catch (e) {
@@ -23,7 +23,7 @@
         }
       })();
     </script>
-    <title>Framewise</title>
+    <title>Framespace</title>
   </head>
   <body>
     <div id="root"></div>
