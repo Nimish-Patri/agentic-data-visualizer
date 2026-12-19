@@ -112,7 +112,7 @@ export default function Dashboards({ user, onSignOut }) {
   const createButton = (
     <Button variant="primary" size="lg" onClick={() => setCreateOpen(true)}>
       <Plus className="h-4 w-4" />
-      Create
+      New
     </Button>
   );
 
