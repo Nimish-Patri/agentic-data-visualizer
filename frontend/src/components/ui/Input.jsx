@@ -1,5 +1,6 @@
 export default function Input({
   icon: Icon,
+  suffix = null,
   error = '',
   className = '',
   inputClassName = '',
@@ -17,6 +18,11 @@ export default function Input({
           } ${Icon ? 'pl-9 pr-3.5' : 'px-3.5'} ${inputClassName}`}
           {...props}
         />
+        {suffix && (
+          <span className="pointer-events-none absolute right-3 select-none text-sm text-ink">
+            {suffix}
+          </span>
+        )}
       </div>
       {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
     </div>

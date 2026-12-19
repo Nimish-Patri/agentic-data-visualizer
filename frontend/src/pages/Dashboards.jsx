@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { LayoutGrid, Plus } from 'lucide-react';
 import {
   createDashboard,
@@ -16,8 +17,10 @@ import EmptyState from '../components/ui/EmptyState';
 import ErrorBanner from '../components/ui/ErrorBanner';
 import { DashboardTileSkeleton } from '../components/ui/Skeleton';
 import { staggerDelay } from '../lib/format';
+import { dashboardPath } from '../lib/routes';
 
 export default function Dashboards({ user, onSignOut }) {
+  const navigate = useNavigate();
   const [dashboards, setDashboards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,6 +50,7 @@ export default function Dashboards({ user, onSignOut }) {
 
   function handleCreatedLocally(created) {
     setDashboards((prev) => [created, ...prev]);
+    navigate(dashboardPath(created.id));
   }
 
   async function handleCreateSubmit(title, description) {
@@ -116,7 +120,7 @@ export default function Dashboards({ user, onSignOut }) {
       <main className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
         <PageHeader
           title="Dashboards"
-          description="Organize saved SQL visuals from your dataset into focused boards."
+          description="Organize saved visuals from your dataset into focused boards."
           actions={createButton}
         />
 

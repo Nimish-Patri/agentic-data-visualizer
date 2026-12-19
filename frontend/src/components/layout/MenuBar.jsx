@@ -2,7 +2,6 @@ import { Link } from 'react-router';
 import { ChevronRight, Menu } from 'lucide-react';
 import { ROUTES } from '../../lib/routes';
 import BrandMark from './BrandMark';
-import ThemeToggle from './ThemeToggle';
 import UserMenu from './UserMenu';
 
 export default function MenuBar({
@@ -65,7 +64,6 @@ export default function MenuBar({
 
         <div className="flex shrink-0 items-center gap-3">
           {actions}
-          <ThemeToggle />
           <UserMenu user={user} onSignOut={onSignOut} />
         </div>
       </div>
