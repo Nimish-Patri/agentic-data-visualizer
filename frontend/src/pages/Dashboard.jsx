@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Eye, LineChart, Pencil, Plus, Share2, Users } from 'lucide-react';
-import { deleteChart, getDashboard, refreshChart, reorderCharts } from '../api';
+import {
+  deleteChart,
+  getDashboard,
+  refreshChart,
+  reorderCharts,
+  updateChart,
+} from '../api';
 import { dashboardAddPath, dashboardChartEditPath, ROUTES } from '../lib/routes';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import PageHeader from '../components/layout/PageHeader';
@@ -50,6 +56,53 @@ export default function Dashboard({ user, onSignOut }) {
       active = false;
     };
   }, [dashboardId]);
+
+  async function handleChangeType(chart, nextType) {
+    if (nextType === chart.chart_type) return;
+    const prevType = chart.chart_type;
+    setError('');
+    setDashboard((prev) =>
+      prev
+        ? {
+            ...prev,
+            charts: prev.charts.map((c) =>
+              c.id === chart.id ? { ...c, chart_type: nextType } : c
+            ),
+          }
+        : prev
+    );
+    try {
+      const updated = await updateChart(chart.id, {
+        title: chart.title,
+        chart_type: nextType,
+        x_key: chart.x_key,
+        y_key: chart.y_key,
+        sql_query: chart.sql_query,
+        explanation: chart.explanation || '',
+        data: chart.data,
+      });
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              charts: prev.charts.map((c) => (c.id === chart.id ? updated : c)),
+            }
+          : prev
+      );
+    } catch (err) {
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              charts: prev.charts.map((c) =>
+                c.id === chart.id ? { ...c, chart_type: prevType } : c
+              ),
+            }
+          : prev
+      );
+      setError(err.message || 'Failed to update chart type.');
+    }
+  }
 
   async function handleRefresh(chartId) {
     setRefreshingId(chartId);
@@ -283,6 +336,9 @@ export default function Dashboard({ user, onSignOut }) {
                 onDragEnd={handleDragEnd}
                 refreshing={refreshingId === chart.id}
                 deleting={deletingId === chart.id}
+                onChangeType={
+                  isOwner ? (nextType) => handleChangeType(chart, nextType) : undefined
+                }
                 onRefresh={isOwner ? handleRefresh : undefined}
                 onDelete={isOwner ? handleDelete : undefined}
                 style={staggerDelay(idx)}

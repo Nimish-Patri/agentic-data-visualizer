@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Eye, Link2, Loader2, Mail, UserPlus, X } from 'lucide-react';
+import { Eye, Loader2, Mail, UserPlus, X } from 'lucide-react';
 import { getDashboardShares, shareDashboard, unshareDashboard } from '../../api';
-import { dashboardUrl } from '../../lib/routes';
 import Modal from '../ui/Modal';
 import Input from '../ui/Input';
 import Button from '../ui/Button';
 import Avatar from '../ui/Avatar';
 import Badge from '../ui/Badge';
-import CopyButton from '../ui/CopyButton';
 import IconButton from '../ui/IconButton';
 import ErrorBanner from '../ui/ErrorBanner';
+
+const DEFAULT_EMAIL_DOMAIN = '@gmail.com';
 
 function ShareModalBody({ dashboardId, onShareCountChange }) {
   const [email, setEmail] = useState('');
@@ -38,14 +38,19 @@ function ShareModalBody({ dashboardId, onShareCountChange }) {
     };
   }, [dashboardId, onShareCountChange]);
 
+  const hasAt = email.includes('@');
+
   async function handleShare(e) {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed || submitting) return;
+    const targetEmail = trimmed.includes('@')
+      ? trimmed
+      : `${trimmed}${DEFAULT_EMAIL_DOMAIN}`;
     setSubmitting(true);
     setError('');
     try {
-      const added = await shareDashboard(dashboardId, trimmed);
+      const added = await shareDashboard(dashboardId, targetEmail);
       setShares((prev) => {
         const next = [added, ...prev.filter((s) => s.id !== added.id)];
         onShareCountChange?.(dashboardId, next.length);
@@ -81,13 +86,18 @@ function ShareModalBody({ dashboardId, onShareCountChange }) {
     <>
       <form onSubmit={handleShare} className="flex items-start gap-2.5">
         <Input
-          type="email"
+          type="text"
+          inputMode="email"
+          autoComplete="off"
+          spellCheck={false}
           icon={Mail}
+          suffix={!hasAt ? DEFAULT_EMAIL_DOMAIN : null}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="teammate@example.com"
+          placeholder="teammate"
           disabled={submitting}
           className="min-w-0 flex-1"
+          inputClassName={!hasAt ? 'pr-28' : ''}
           autoFocus
         />
         <Button
@@ -105,14 +115,6 @@ function ShareModalBody({ dashboardId, onShareCountChange }) {
       <p className="mt-2 text-xs text-ink-muted">
         Recipients can view charts and SQL queries, but cannot edit. They must have signed in at least once.
       </p>
-
-      <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-surface-raised/60 px-3 py-2">
-        <Link2 className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted">
-          {dashboardUrl(dashboardId)}
-        </span>
-        <CopyButton text={dashboardUrl(dashboardId)} label="Copy link" />
-      </div>
 
       <ErrorBanner message={error} className="mt-4 mb-0" />
 
