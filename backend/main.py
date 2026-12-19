@@ -73,6 +73,10 @@ class ChartCreateInput(BaseModel):
     data: list[dict[str, Any]]
 
 
+class ChartReorderInput(BaseModel):
+    chart_ids: list[int]
+
+
 class ChatMessageInput(BaseModel):
     role: Literal["user", "assistant"]
     content: str
@@ -212,6 +216,54 @@ def create_chart(
     )
     if not chart:
         raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return chart
+
+
+@app.put("/api/dashboards/{dashboard_id}/charts/order")
+def reorder_charts(
+    dashboard_id: str,
+    payload: ChartReorderInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    _require_dashboard_owner(user["id"], dashboard_id)
+    ordered_ids = db.reorder_charts(user["id"], dashboard_id, payload.chart_ids)
+    if ordered_ids is None:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return {"ok": True, "chart_ids": ordered_ids}
+
+
+@app.get("/api/charts/{chart_id}")
+def get_chart(chart_id: int, user: dict = Depends(auth.get_current_user)):
+    _require_chart_owner(user["id"], chart_id)
+    chart = db.get_chart(user["id"], chart_id)
+    if not chart:
+        raise HTTPException(status_code=404, detail="Chart not found.")
+    return chart
+
+
+@app.put("/api/charts/{chart_id}")
+def update_chart(
+    chart_id: int,
+    payload: ChartCreateInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    _require_chart_owner(user["id"], chart_id)
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Chart title is required.")
+    chart = db.update_chart(
+        user_id=user["id"],
+        chart_id=chart_id,
+        title=title,
+        chart_type=payload.chart_type,
+        x_key=payload.x_key,
+        y_key=payload.y_key,
+        sql_query=payload.sql_query,
+        explanation=payload.explanation or "",
+        data=payload.data,
+    )
+    if not chart:
+        raise HTTPException(status_code=404, detail="Chart not found.")
     return chart
 
 

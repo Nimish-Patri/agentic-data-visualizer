@@ -87,7 +87,7 @@ export default function DashboardModal({
       description={
         isEdit
           ? 'Update the name or description for this board.'
-          : 'Start a new empty board for your SQL visuals.'
+          : 'Start a new empty board for your visuals.'
       }
     >
       {open && (

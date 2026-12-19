@@ -5,6 +5,8 @@ const VARIANTS = {
     'bg-accent text-accent-ink hover:bg-accent-hover border border-transparent font-semibold hover:shadow-[0_8px_20px_-8px_rgba(16,185,129,0.55)]',
   secondary:
     'bg-surface-raised text-ink border border-line hover:border-line-strong hover:bg-surface font-medium',
+  'secondary-active':
+    'bg-surface-raised text-accent border border-accent hover:bg-surface font-medium',
   ghost:
     'bg-transparent text-ink-muted border border-transparent hover:bg-surface-raised hover:border-line hover:text-ink font-medium',
   danger:

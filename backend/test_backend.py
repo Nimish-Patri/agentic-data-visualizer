@@ -482,6 +482,99 @@ class BackendTestCase(unittest.TestCase):
         self.assertEqual(spa_client.get("/../../etc/passwd").status_code, 200)
         self.assertEqual(spa_client.get("/../../etc/passwd").text, "<html>SPA</html>")
 
+    def test_chart_reorder_update_and_permissions(self):
+        owner = self._client_for("sub-owner-ord", "owner-ord@example.com")
+        viewer = self._client_for("sub-viewer-ord", "viewer-ord@example.com")
+        board_id = owner.post("/api/dashboards", json={"title": "Order Board"}).json()["id"]
+        owner.post(f"/api/dashboards/{board_id}/shares", json={"email": "viewer-ord@example.com"})
+
+        def add_chart(title: str) -> int:
+            resp = owner.post(
+                f"/api/dashboards/{board_id}/charts",
+                json={
+                    "title": title,
+                    "chart_type": "line",
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                    "explanation": f"Exp {title}",
+                    "data": [{"date": "2017-01-01", "close": 100.0}],
+                },
+            )
+            self.assertEqual(resp.status_code, 201)
+            return resp.json()["id"]
+
+        c1, c2, c3 = add_chart("First"), add_chart("Second"), add_chart("Third")
+
+        # Initial order follows creation order.
+        ids = [c["id"] for c in owner.get(f"/api/dashboards/{board_id}").json()["charts"]]
+        self.assertEqual(ids, [c1, c2, c3])
+
+        # Reorder persists cleanly.
+        reorder = owner.put(
+            f"/api/dashboards/{board_id}/charts/order",
+            json={"chart_ids": [c3, c1, c2]},
+        )
+        self.assertEqual(reorder.status_code, 200)
+        self.assertEqual(reorder.json()["chart_ids"], [c3, c1, c2])
+        ids = [c["id"] for c in owner.get(f"/api/dashboards/{board_id}").json()["charts"]]
+        self.assertEqual(ids, [c3, c1, c2])
+
+        # Duplicates, unknown IDs, and omitted charts are handled cleanly.
+        partial = owner.put(
+            f"/api/dashboards/{board_id}/charts/order",
+            json={"chart_ids": [c2, c2, 999999]},
+        )
+        self.assertEqual(partial.status_code, 200)
+        self.assertEqual(partial.json()["chart_ids"], [c2, c3, c1])
+        ids = [c["id"] for c in owner.get(f"/api/dashboards/{board_id}").json()["charts"]]
+        self.assertEqual(ids, [c2, c3, c1])
+
+        # Editing a chart in place persists changes and keeps its position.
+        updated = owner.put(
+            f"/api/charts/{c3}",
+            json={
+                "title": "Third Updated",
+                "chart_type": "bar",
+                "x_key": "date",
+                "y_key": "close",
+                "sql_query": "SELECT date, close FROM prices LIMIT 3",
+                "explanation": "Updated explanation",
+                "data": [{"date": "2017-01-02", "close": 102.0}],
+            },
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(owner.get(f"/api/charts/{c3}").json()["title"], "Third Updated")
+        charts_after = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        self.assertEqual([c["id"] for c in charts_after], [c2, c3, c1])
+        self.assertEqual(charts_after[1]["chart_type"], "bar")
+
+        # Newly created chart appends to the end after reordering.
+        c4 = add_chart("Fourth")
+        ids = [c["id"] for c in owner.get(f"/api/dashboards/{board_id}").json()["charts"]]
+        self.assertEqual(ids, [c2, c3, c1, c4])
+
+        # View-only user cannot reorder, fetch for edit, or update charts.
+        self.assertEqual(
+            viewer.put(f"/api/dashboards/{board_id}/charts/order", json={"chart_ids": [c1, c2]}).status_code,
+            403,
+        )
+        self.assertEqual(viewer.get(f"/api/charts/{c1}").status_code, 403)
+        self.assertEqual(
+            viewer.put(
+                f"/api/charts/{c1}",
+                json={
+                    "title": "Nope",
+                    "chart_type": "line",
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT 1",
+                    "data": [],
+                },
+            ).status_code,
+            403,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

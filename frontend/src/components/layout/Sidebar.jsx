@@ -4,12 +4,15 @@ import {
   LayoutDashboard,
   LayoutGrid,
   LogOut,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Sun,
   X,
 } from 'lucide-react';
 import { dashboardPath, ROUTES } from '../../lib/routes';
+import { useTheme } from '../../lib/useTheme';
 import Avatar from '../ui/Avatar';
 
 const ROW_BASE =
@@ -71,6 +74,8 @@ function SidebarContent({
   isMobile = false,
 }) {
   const { pathname } = useLocation();
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === 'dark';
   const isHome = Boolean(matchPath({ path: ROUTES.dashboards, end: true }, pathname));
   const addMatch = matchPath({ path: ROUTES.dashboardAdd, end: true }, pathname);
   const boardMatch = addMatch || matchPath({ path: ROUTES.dashboard, end: true }, pathname);
@@ -187,6 +192,21 @@ function SidebarContent({
               </span>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={collapsed ? (isDark ? 'Light mode' : 'Dark mode') : undefined}
+            className={`${ROW_BASE} cursor-pointer border-transparent text-ink-muted hover:border-line hover:bg-surface-raised hover:text-ink`}
+          >
+            {isDark ? (
+              <Sun className="h-5 w-5 shrink-0" />
+            ) : (
+              <Moon className="h-5 w-5 shrink-0" />
+            )}
+            {!collapsed && <span>{isDark ? 'Light mode' : 'Dark mode'}</span>}
+          </button>
 
           {onSignOut && (
             <button
