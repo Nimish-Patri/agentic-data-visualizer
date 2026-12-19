@@ -19,6 +19,7 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./
+RUN python -c "import db; db.init_market_db()" && rm -f sp500_5yr.csv
 COPY --from=frontend-builder /app/frontend/dist ./static
 
 CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}"]

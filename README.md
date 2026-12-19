@@ -84,7 +84,7 @@ On first startup, `init_market_db()` ingests `backend/sp500_5yr.csv` (619,040 ro
 
 - **`users`** — Google account subject (`google_sub`), email, name, avatar URL
 - **`dashboards`** — Opaque URL-safe `public_id`, owner `user_id`, title, description, timestamp
-- **`charts`** — Linked to a dashboard and owner; stores title, `chart_type`, `x_key`, `y_key`, `sql_query`, explanation, and a JSON snapshot of the query rows (`data_json`)
+- **`charts`** — Linked to a dashboard and owner; stores title, `chart_type`, `x_key`, `y_key`, `sql_query`, explanation, `position` (custom display order), and a JSON snapshot of the query rows (`data_json`)
 - **`dashboard_shares`** — Unique `(dashboard_id, shared_with_user_id)` pairs granting view-only access
 
 Foreign keys are enabled (`PRAGMA foreign_keys = ON`), so deleting a dashboard cascades cleanly to all of its charts and shares.
@@ -101,7 +101,7 @@ Foreign keys are enabled (`PRAGMA foreign_keys = ON`), so deleting a dashboard c
 
 ## API Reference
 
-All routes except `/api/auth/google/login`, `/api/auth/google/callback`, and `/api/auth/logout` require a valid `session` cookie.
+All routes except `/api/health`, `/api/auth/google/login`, `/api/auth/google/callback`, and `/api/auth/logout` require a valid `session` cookie.
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -122,6 +122,9 @@ All routes except `/api/auth/google/login`, `/api/auth/google/callback`, and `/a
 | `POST` | `/api/dashboards/{dashboard_id}/shares` | Owner | Share dashboard by email (`201`) |
 | `DELETE` | `/api/dashboards/{dashboard_id}/shares/{user_id}` | Owner | Revoke a user's access |
 | `POST` | `/api/dashboards/{dashboard_id}/charts` | Owner | Save a chart and its row snapshot (`201`) |
+| `PUT` | `/api/dashboards/{dashboard_id}/charts/order` | Owner | Reorder saved charts on a dashboard |
+| `GET` | `/api/charts/{chart_id}` | Owner | Fetch a single saved chart |
+| `PUT` | `/api/charts/{chart_id}` | Owner | Update a saved chart and its row snapshot |
 | `DELETE` | `/api/charts/{chart_id}` | Owner | Delete a saved chart |
 | `POST` | `/api/charts/{chart_id}/refresh` | Owner | Re-run the chart's SQL and save updated rows |
 
@@ -168,6 +171,8 @@ agentic-data-visualizer/
 
 ```bash
 cd backend
+python3 -m venv .venv
+. .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 # Edit .env with your credentials (see table below)
@@ -192,6 +197,7 @@ Open `http://localhost:5173`. Vite proxies all `/api` requests to `http://127.0.
 | :--- | :--- | :--- |
 | `APP_DB_PATH` | Path to application SQLite database | `backend/app.db` |
 | `MARKET_DB_PATH` | Path to read-only market SQLite database | `backend/market.db` |
+| `CSV_PATH` | Path to source CSV used to build `market.db` if missing | `backend/sp500_5yr.csv` |
 | `STATIC_DIR` | Optional built frontend directory served as an SPA by FastAPI | — |
 | `GEMINI_API_KEY` | Google AI Studio API key (also accepts `LLM_API_KEY`) | — |
 | `LLM_BASE_URL` | OpenAI-compatible chat completions base URL | `https://generativelanguage.googleapis.com/v1beta/openai/` |
@@ -209,7 +215,18 @@ Open `http://localhost:5173`. Vite proxies all `/api` requests to `http://127.0.
 
 The repo ships with a multi-stage [Dockerfile](Dockerfile) that builds the React frontend, pre-generates the read-only `market.db` from `sp500_5yr.csv` (and drops the raw CSV from the final image), and serves both `/api/*` and the SPA from a single FastAPI container.
 
-Because frontend and backend share one origin, `SameSite=Lax` cookies work natively and there is only one OAuth redirect URI to configure.
+Because frontend and backend share one origin, `SameSite=Lax` cookies work natively and there is only one OAuth redirect URI to configure. `STATIC_DIR=/app/static` and `PORT=8080` are baked into the image, and `market.db` stays at `/app/market.db` (only `app.db` needs persistent storage at `/data`).
+
+### Test the Container Locally
+
+```bash
+docker build -t framewise .
+docker run --rm -p 8080:8080 \
+  --env-file backend/.env \
+  -v "$(pwd)/data:/data" \
+  -e APP_DB_PATH=/data/app.db \
+  framewise
+```
 
 ### Option 1: Cloud Run + GCS Volume (Least Maintenance)
 
@@ -233,13 +250,37 @@ Stay inside the Always Free tier (`us-central1`, `us-east1`, or `us-west1`, `min
      --set-env-vars "COOKIE_SECURE=true,APP_DB_PATH=/data/app.db,LLM_MODEL=gemini-3.8-flash" \
      --set-env-vars "GEMINI_API_KEY=...,GOOGLE_CLIENT_ID=...,GOOGLE_CLIENT_SECRET=...,SESSION_SECRET=..."
    ```
-3. Grab the generated Cloud Run URL (`https://framewise-xxxx.a.run.app`), update `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` (`<url>/api/auth/google/callback`) on the service, and add that exact redirect URI to your OAuth client in Google Cloud Console.
+   > For production secrets, prefer **Secret Manager** over plain `--set-env-vars`:
+   > ```bash
+   > --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,GOOGLE_CLIENT_ID=GOOGLE_CLIENT_ID:latest,GOOGLE_CLIENT_SECRET=GOOGLE_CLIENT_SECRET:latest,SESSION_SECRET=SESSION_SECRET:latest"
+   > ```
+3. Grab the generated Cloud Run URL (`https://framewise-xxxx.a.run.app`), update `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` on the service, and add that exact redirect URI to your OAuth client in Google Cloud Console:
+   ```bash
+   gcloud run services update framewise \
+     --region us-central1 \
+     --update-env-vars "FRONTEND_URL=https://framewise-xxxx.a.run.app,GOOGLE_REDIRECT_URI=https://framewise-xxxx.a.run.app/api/auth/google/callback"
+   ```
+4. Verify the deployment:
+   ```bash
+   curl https://framewise-xxxx.a.run.app/api/health
+   # {"ok":true}
+   ```
 
-> For production secrets, prefer **Secret Manager** (`--set-secrets`) over plain `--set-env-vars`. Also set a **$3 billing budget alert** in Cloud Billing.
+> Also set a **$3 billing budget alert** in Cloud Billing.
 
 ### Option 2: Always Free `e2-micro` VM (Native Persistent Disk)
 
-If you'd rather keep `app.db` on a regular local disk instead of a GCS FUSE mount, run the same container (or `uvicorn` + `systemd`) on an Always Free `e2-micro` VM in `us-central1`/`us-east1`/`us-west1` behind Caddy for automatic HTTPS, mounting a host directory to `/data`.
+If you'd rather keep `app.db` on a regular local disk instead of a GCS FUSE mount, run the same container on an Always Free `e2-micro` VM in `us-central1`/`us-east1`/`us-west1` behind Caddy for automatic HTTPS, mounting a host directory to `/data`:
+
+```bash
+docker run -d --name framewise --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  --env-file /opt/framewise/.env \
+  -v /opt/framewise/data:/data \
+  -e APP_DB_PATH=/data/app.db \
+  -e COOKIE_SECURE=true \
+  framewise
+```
 
 ---
 
