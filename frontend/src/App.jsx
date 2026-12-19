@@ -90,6 +90,10 @@ export default function App() {
             path={ROUTES.dashboardAdd}
             element={<Explorer user={user} onSignOut={handleSignOut} />}
           />
+          <Route
+            path={ROUTES.dashboardChartEdit}
+            element={<Explorer user={user} onSignOut={handleSignOut} />}
+          />
           <Route path="*" element={<NotFound user={user} onSignOut={handleSignOut} />} />
         </Route>
       </Routes>

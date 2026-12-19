@@ -94,6 +94,24 @@ export function saveChart(dashboardId, chart) {
   });
 }
 
+export function getChart(chartId) {
+  return request(`/api/charts/${chartId}`);
+}
+
+export function updateChart(chartId, chart) {
+  return request(`/api/charts/${chartId}`, {
+    method: 'PUT',
+    body: JSON.stringify(chart),
+  });
+}
+
+export function reorderCharts(dashboardId, chartIds) {
+  return request(`/api/dashboards/${dashboardId}/charts/order`, {
+    method: 'PUT',
+    body: JSON.stringify({ chart_ids: chartIds }),
+  });
+}
+
 export function deleteChart(chartId) {
   return request(`/api/charts/${chartId}`, { method: 'DELETE' });
 }

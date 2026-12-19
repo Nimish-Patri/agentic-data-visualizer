@@ -4,6 +4,7 @@ export const ROUTES = {
   dashboards: '/dashboards',
   dashboard: '/dashboards/:dashboardId',
   dashboardAdd: '/dashboards/:dashboardId/add',
+  dashboardChartEdit: '/dashboards/:dashboardId/charts/:chartId/edit',
 };
 
 export function dashboardPath(dashboardId) {
@@ -12,6 +13,10 @@ export function dashboardPath(dashboardId) {
 
 export function dashboardAddPath(dashboardId) {
   return `/dashboards/${encodeURIComponent(String(dashboardId))}/add`;
+}
+
+export function dashboardChartEditPath(dashboardId, chartId) {
+  return `/dashboards/${encodeURIComponent(String(dashboardId))}/charts/${encodeURIComponent(String(chartId))}/edit`;
 }
 
 export function dashboardUrl(dashboardId) {

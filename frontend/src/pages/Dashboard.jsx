@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { Eye, LineChart, Plus, Share2, Users } from 'lucide-react';
-import { deleteChart, getDashboard, refreshChart } from '../api';
-import { dashboardAddPath, ROUTES } from '../lib/routes';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Eye, LineChart, Pencil, Plus, Share2, Users } from 'lucide-react';
+import { deleteChart, getDashboard, refreshChart, reorderCharts } from '../api';
+import { dashboardAddPath, dashboardChartEditPath, ROUTES } from '../lib/routes';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import PageHeader from '../components/layout/PageHeader';
 import ChartCard from '../components/charts/ChartCard';
@@ -16,15 +16,20 @@ import { staggerDelay } from '../lib/format';
 
 export default function Dashboard({ user, onSignOut }) {
   const { dashboardId } = useParams();
+  const navigate = useNavigate();
   const [loadedBoardId, setLoadedBoardId] = useState(null);
   const [dashboard, setDashboard] = useState(null);
   const [error, setError] = useState('');
   const [refreshingId, setRefreshingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [editBoardId, setEditBoardId] = useState(null);
+  const [draggedId, setDraggedId] = useState(null);
+  const [dragOverId, setDragOverId] = useState(null);
 
   const loading = loadedBoardId !== dashboardId;
   const activeDashboard = loading ? null : dashboard;
+  const editMode = !loading && editBoardId === dashboardId;
 
   useEffect(() => {
     let active = true;
@@ -86,11 +91,68 @@ export default function Dashboard({ user, onSignOut }) {
     );
   }, []);
 
+  function handleEditChart(chart) {
+    navigate(dashboardChartEditPath(dashboardId, chart.id), { state: { chart } });
+  }
+
+  function handleDragStart(e, chartId) {
+    setDraggedId(chartId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(chartId));
+  }
+
+  function handleDragOver(e, chartId) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (draggedId !== null && draggedId !== chartId) {
+      setDragOverId(chartId);
+    }
+  }
+
+  function handleDragLeave(chartId) {
+    setDragOverId((prev) => (prev === chartId ? null : prev));
+  }
+
+  async function handleDrop(e, targetId) {
+    e.preventDefault();
+    setDragOverId(null);
+    const rawId = e.dataTransfer.getData('text/plain');
+    const sourceId = draggedId ?? (rawId ? Number(rawId) : null);
+    setDraggedId(null);
+    if (!Number.isFinite(sourceId) || sourceId === targetId || !dashboard) return;
+
+    const prevCharts = dashboard.charts;
+    const fromIndex = prevCharts.findIndex((c) => c.id === sourceId);
+    const toIndex = prevCharts.findIndex((c) => c.id === targetId);
+    if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
+
+    const nextCharts = [...prevCharts];
+    const [moved] = nextCharts.splice(fromIndex, 1);
+    nextCharts.splice(toIndex, 0, moved);
+
+    setError('');
+    setDashboard((prev) => (prev ? { ...prev, charts: nextCharts } : prev));
+    try {
+      await reorderCharts(
+        dashboardId,
+        nextCharts.map((c) => c.id)
+      );
+    } catch (err) {
+      setDashboard((prev) => (prev ? { ...prev, charts: prevCharts } : prev));
+      setError(err.message || 'Failed to save new chart order.');
+    }
+  }
+
+  function handleDragEnd() {
+    setDraggedId(null);
+    setDragOverId(null);
+  }
+
   const isOwner = activeDashboard ? activeDashboard.is_owner !== false : false;
   const ownerLabel = activeDashboard?.owner?.name || activeDashboard?.owner?.email || '';
   const visualCountText = activeDashboard
     ? `${activeDashboard.charts.length} ${
-        activeDashboard.charts.length === 1 ? 'saved SQL visual' : 'saved SQL visuals'
+        activeDashboard.charts.length === 1 ? 'saved visual' : 'saved visuals'
       }`
     : '';
   const headerDescription = activeDashboard
@@ -114,6 +176,22 @@ export default function Dashboard({ user, onSignOut }) {
 
   const menuActions = isOwner ? (
     <div className="flex items-center gap-2">
+      {activeDashboard.charts.length > 0 && (
+        <Button
+          variant={editMode ? 'secondary-active' : 'secondary'}
+          size="md"
+          onClick={() => {
+            setEditBoardId((prev) => (prev === dashboardId ? null : dashboardId));
+            setDraggedId(null);
+            setDragOverId(null);
+          }}
+          aria-pressed={editMode}
+        >
+          <Pencil className="h-4 w-4" />
+          Edit
+        </Button>
+      )}
+      {addButton}
       <Button variant="secondary" size="md" onClick={() => setShareOpen(true)}>
         <Share2 className="h-4 w-4" />
         Share
@@ -123,7 +201,6 @@ export default function Dashboard({ user, onSignOut }) {
           </span>
         )}
       </Button>
-      {addButton}
     </div>
   ) : null;
 
@@ -195,6 +272,15 @@ export default function Dashboard({ user, onSignOut }) {
               <ChartCard
                 key={chart.id}
                 chart={chart}
+                editMode={editMode && isOwner}
+                dragging={draggedId === chart.id}
+                dragOver={dragOverId === chart.id}
+                onEdit={handleEditChart}
+                onDragStart={(e) => handleDragStart(e, chart.id)}
+                onDragOver={(e) => handleDragOver(e, chart.id)}
+                onDragLeave={() => handleDragLeave(chart.id)}
+                onDrop={(e) => handleDrop(e, chart.id)}
+                onDragEnd={handleDragEnd}
                 refreshing={refreshingId === chart.id}
                 deleting={deletingId === chart.id}
                 onRefresh={isOwner ? handleRefresh : undefined}
