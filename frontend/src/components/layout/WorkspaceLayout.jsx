@@ -23,6 +23,7 @@ export default function WorkspaceLayout({
   breadcrumbs = [],
   menuActions,
   dashboards: externalDashboards,
+  chartCounts,
   onDashboardCreated,
   fullHeight = false,
   children,
@@ -34,7 +35,15 @@ export default function WorkspaceLayout({
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  const dashboards = externalDashboards ?? fetchedDashboards;
+  const rawDashboards = externalDashboards ?? fetchedDashboards;
+  const dashboards = chartCounts
+    ? rawDashboards.map((board) => {
+        const count = chartCounts[board.id];
+        return count !== undefined && board.chart_count !== count
+          ? { ...board, chart_count: count }
+          : board;
+      })
+    : rawDashboards;
 
   useEffect(() => {
     if (externalDashboards) return undefined;

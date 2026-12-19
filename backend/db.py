@@ -36,6 +36,10 @@ _CHART_SELECT = """
         c.sql_query,
         c.explanation,
         c.data_json,
+        c.grid_x,
+        c.grid_y,
+        c.grid_w,
+        c.grid_h,
         c.created_at
     FROM charts c
     JOIN dashboards d ON d.id = c.dashboard_id
@@ -71,6 +75,10 @@ _CREATE_CHARTS_SQL = f"""
         explanation TEXT,
         data_json TEXT NOT NULL,
         position INTEGER NOT NULL DEFAULT 0,
+        grid_x INTEGER NOT NULL DEFAULT 0,
+        grid_y INTEGER NOT NULL DEFAULT 0,
+        grid_w INTEGER NOT NULL DEFAULT {config.GRID_DEFAULT_W},
+        grid_h INTEGER NOT NULL DEFAULT {config.GRID_DEFAULT_H},
         created_at TEXT NOT NULL,
         FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
         FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -122,12 +130,23 @@ def _migrate_charts_check_constraint(conn: sqlite3.Connection) -> None:
             row["name"]
             for row in conn.execute("PRAGMA table_info(charts)").fetchall()
         }
-        has_position = "position" in chart_columns
-        insert_cols = (
-            "id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, position, created_at"
-            if has_position
-            else "id, dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, created_at"
-        )
+        copy_cols = [
+            "id",
+            "dashboard_id",
+            "user_id",
+            "title",
+            "chart_type",
+            "x_key",
+            "y_key",
+            "sql_query",
+            "explanation",
+            "data_json",
+        ]
+        for optional_col in ("position", "grid_x", "grid_y", "grid_w", "grid_h"):
+            if optional_col in chart_columns:
+                copy_cols.append(optional_col)
+        copy_cols.append("created_at")
+        insert_cols = ", ".join(copy_cols)
         conn.executescript(
             f"""
             BEGIN;
@@ -143,6 +162,10 @@ def _migrate_charts_check_constraint(conn: sqlite3.Connection) -> None:
                 explanation TEXT,
                 data_json TEXT NOT NULL,
                 position INTEGER NOT NULL DEFAULT 0,
+                grid_x INTEGER NOT NULL DEFAULT 0,
+                grid_y INTEGER NOT NULL DEFAULT 0,
+                grid_w INTEGER NOT NULL DEFAULT {config.GRID_DEFAULT_W},
+                grid_h INTEGER NOT NULL DEFAULT {config.GRID_DEFAULT_H},
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(dashboard_id) REFERENCES dashboards(id) ON DELETE CASCADE,
                 FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -238,6 +261,36 @@ def init_app_db() -> None:
                     conn.execute(
                         "UPDATE charts SET position = ? WHERE id = ?",
                         (idx, c_row["id"]),
+                    )
+
+        added_grid_cols = False
+        for col_name, col_default in (
+            ("grid_x", 0),
+            ("grid_y", 0),
+            ("grid_w", config.GRID_DEFAULT_W),
+            ("grid_h", config.GRID_DEFAULT_H),
+        ):
+            if col_name not in chart_columns:
+                conn.execute(
+                    f"ALTER TABLE charts ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT {col_default}"
+                )
+                added_grid_cols = True
+
+        if added_grid_cols:
+            dash_ids = conn.execute(
+                "SELECT DISTINCT dashboard_id FROM charts"
+            ).fetchall()
+            for d_row in dash_ids:
+                c_rows = conn.execute(
+                    "SELECT id FROM charts WHERE dashboard_id = ? ORDER BY position ASC, id ASC",
+                    (d_row["dashboard_id"],),
+                ).fetchall()
+                for idx, c_row in enumerate(c_rows):
+                    grid_x = (idx % 2) * config.GRID_DEFAULT_W
+                    grid_y = (idx // 2) * config.GRID_DEFAULT_H
+                    conn.execute(
+                        "UPDATE charts SET grid_x = ?, grid_y = ?, grid_w = ?, grid_h = ? WHERE id = ?",
+                        (grid_x, grid_y, config.GRID_DEFAULT_W, config.GRID_DEFAULT_H, c_row["id"]),
                     )
 
         missing_ids = conn.execute(
@@ -498,8 +551,127 @@ def _serialize_chart_row(row: sqlite3.Row) -> dict[str, Any]:
         "sql_query": row["sql_query"],
         "explanation": row["explanation"],
         "data": json.loads(row["data_json"]),
+        "layout": {
+            "x": row["grid_x"],
+            "y": row["grid_y"],
+            "w": row["grid_w"],
+            "h": row["grid_h"],
+        },
         "created_at": row["created_at"],
     }
+
+
+def get_chart_min_size(chart_type: str) -> tuple[int, int]:
+    return config.CHART_MIN_SIZES.get(chart_type, (4, 5))
+
+
+def _clamp_int(value: int, low: int, high: int) -> int:
+    return max(low, min(high, int(value)))
+
+
+def _rects_overlap(a: dict[str, int], b: dict[str, int]) -> bool:
+    return (
+        a["x"] < b["x"] + b["w"]
+        and a["x"] + a["w"] > b["x"]
+        and a["y"] < b["y"] + b["h"]
+        and a["y"] + a["h"] > b["y"]
+    )
+
+
+def _normalize_dashboard_layout(items: list[dict[str, Any]]) -> list[dict[str, int]]:
+    clamped: list[dict[str, int]] = []
+    for order, item in enumerate(items):
+        min_w, min_h = get_chart_min_size(item["chart_type"])
+        w = _clamp_int(item["w"], min_w, config.GRID_COLS)
+        h = _clamp_int(item["h"], min_h, config.GRID_MAX_H)
+        x = _clamp_int(item["x"], 0, config.GRID_COLS - w)
+        y = _clamp_int(item["y"], 0, config.GRID_MAX_Y)
+        clamped.append(
+            {
+                "chart_id": int(item["chart_id"]),
+                "x": x,
+                "y": y,
+                "w": w,
+                "h": h,
+                "_order": order,
+            }
+        )
+
+    clamped.sort(key=lambda it: (it["y"], it["x"], it["_order"]))
+
+    placed: list[dict[str, int]] = []
+    for item in clamped:
+        candidate = {
+            "chart_id": item["chart_id"],
+            "x": item["x"],
+            "y": item["y"],
+            "w": item["w"],
+            "h": item["h"],
+        }
+        while True:
+            colliders = [p for p in placed if _rects_overlap(candidate, p)]
+            if not colliders:
+                break
+            candidate["y"] = max(p["y"] + p["h"] for p in colliders)
+
+        candidate["y"] = max(
+            (
+                p["y"] + p["h"]
+                for p in placed
+                if p["x"] < candidate["x"] + candidate["w"]
+                and p["x"] + p["w"] > candidate["x"]
+                and p["y"] + p["h"] <= candidate["y"]
+            ),
+            default=0,
+        )
+        placed.append(candidate)
+
+    placed.sort(key=lambda it: (it["y"], it["x"], it["chart_id"]))
+    return placed
+
+
+def _find_next_chart_slot(existing: list[dict[str, int]], w: int, h: int) -> tuple[int, int]:
+    if not existing:
+        return (0, 0)
+    start_y = max(item["y"] for item in existing)
+    candidate_ys = sorted(
+        {start_y}
+        | {item["y"] + item["h"] for item in existing if item["y"] + item["h"] >= start_y}
+    )
+    for y in candidate_ys:
+        for x in range(0, config.GRID_COLS - w + 1):
+            probe = {"x": x, "y": y, "w": w, "h": h}
+            if not any(_rects_overlap(probe, item) for item in existing):
+                return (x, y)
+    return (0, max(item["y"] + item["h"] for item in existing))
+
+
+def _persist_normalized_layout(
+    conn: sqlite3.Connection,
+    dashboard_internal_id: int,
+    user_id: int,
+    normalized: list[dict[str, int]],
+) -> None:
+    conn.executemany(
+        """
+        UPDATE charts
+        SET grid_x = ?, grid_y = ?, grid_w = ?, grid_h = ?, position = ?
+        WHERE id = ? AND dashboard_id = ? AND user_id = ?
+        """,
+        [
+            (
+                item["x"],
+                item["y"],
+                item["w"],
+                item["h"],
+                position,
+                item["chart_id"],
+                dashboard_internal_id,
+                user_id,
+            )
+            for position, item in enumerate(normalized)
+        ],
+    )
 
 
 def _resolve_access(row: sqlite3.Row | None, user_id: int) -> str | None:
@@ -780,10 +952,25 @@ def create_chart(
             (dash["id"],),
         ).fetchone()
         next_pos = pos_row["next_pos"] if pos_row else 0
+        existing_layout = [
+            {"x": r["grid_x"], "y": r["grid_y"], "w": r["grid_w"], "h": r["grid_h"]}
+            for r in conn.execute(
+                "SELECT grid_x, grid_y, grid_w, grid_h FROM charts WHERE dashboard_id = ?",
+                (dash["id"],),
+            ).fetchall()
+        ]
+        min_w, min_h = get_chart_min_size(chart_type)
+        grid_w = max(config.GRID_DEFAULT_W, min_w)
+        grid_h = max(config.GRID_DEFAULT_H, min_h)
+        grid_x, grid_y = _find_next_chart_slot(existing_layout, grid_w, grid_h)
         cur = conn.execute(
             """
-            INSERT INTO charts (dashboard_id, user_id, title, chart_type, x_key, y_key, sql_query, explanation, data_json, position, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO charts (
+                dashboard_id, user_id, title, chart_type, x_key, y_key,
+                sql_query, explanation, data_json, position,
+                grid_x, grid_y, grid_w, grid_h, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 dash["id"],
@@ -796,6 +983,10 @@ def create_chart(
                 explanation,
                 json.dumps(data),
                 next_pos,
+                grid_x,
+                grid_y,
+                grid_w,
+                grid_h,
                 utc_now(),
             ),
         )
@@ -815,7 +1006,14 @@ def update_chart(
     data: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     with get_app_conn() as conn:
-        cur = conn.execute(
+        existing = conn.execute(
+            "SELECT dashboard_id, grid_x, grid_y, grid_w, grid_h FROM charts WHERE id = ? AND user_id = ?",
+            (chart_id, user_id),
+        ).fetchone()
+        if not existing:
+            return None
+
+        conn.execute(
             """
             UPDATE charts
             SET title = ?, chart_type = ?, x_key = ?, y_key = ?, sql_query = ?, explanation = ?, data_json = ?
@@ -833,13 +1031,93 @@ def update_chart(
                 user_id,
             ),
         )
-        if cur.rowcount == 0:
-            return None
+
+        # If the new chart_type has stricter minimums than the current tile size,
+        # grow and re-normalize the dashboard layout so invariants always hold.
+        min_w, min_h = get_chart_min_size(chart_type)
+        if existing["grid_w"] < min_w or existing["grid_h"] < min_h:
+            dash_charts = conn.execute(
+                """
+                SELECT id, chart_type, grid_x, grid_y, grid_w, grid_h
+                FROM charts
+                WHERE dashboard_id = ? AND user_id = ?
+                ORDER BY position ASC, id ASC
+                """,
+                (existing["dashboard_id"], user_id),
+            ).fetchall()
+            normalized = _normalize_dashboard_layout(
+                [
+                    {
+                        "chart_id": r["id"],
+                        "chart_type": r["chart_type"],
+                        "x": r["grid_x"],
+                        "y": r["grid_y"],
+                        "w": r["grid_w"],
+                        "h": r["grid_h"],
+                    }
+                    for r in dash_charts
+                ]
+            )
+            _persist_normalized_layout(conn, existing["dashboard_id"], user_id, normalized)
+
         row = conn.execute(
             f"{_CHART_SELECT} WHERE c.id = ? AND c.user_id = ?",
             (chart_id, user_id),
         ).fetchone()
     return _serialize_chart_row(row)
+
+
+def update_dashboard_layout(
+    user_id: int,
+    public_id: str,
+    items: list[dict[str, int]],
+) -> list[dict[str, int]] | None:
+    if not is_valid_public_id(public_id):
+        return None
+    with get_app_conn() as conn:
+        dash = conn.execute(
+            "SELECT id FROM dashboards WHERE public_id = ? AND user_id = ?",
+            (public_id, user_id),
+        ).fetchone()
+        if not dash:
+            return None
+
+        existing_rows = conn.execute(
+            """
+            SELECT id, chart_type, grid_x, grid_y, grid_w, grid_h
+            FROM charts
+            WHERE dashboard_id = ? AND user_id = ?
+            ORDER BY position ASC, id ASC
+            """,
+            (dash["id"], user_id),
+        ).fetchall()
+        if not existing_rows:
+            return []
+
+        incoming_by_id: dict[int, dict[str, int]] = {}
+        for item in items:
+            cid = int(item["chart_id"])
+            if cid not in incoming_by_id:
+                incoming_by_id[cid] = item
+
+        merged: list[dict[str, Any]] = []
+        for row in existing_rows:
+            cid = row["id"]
+            src = incoming_by_id.get(cid)
+            merged.append(
+                {
+                    "chart_id": cid,
+                    "chart_type": row["chart_type"],
+                    "x": src["x"] if src else row["grid_x"],
+                    "y": src["y"] if src else row["grid_y"],
+                    "w": src["w"] if src else row["grid_w"],
+                    "h": src["h"] if src else row["grid_h"],
+                }
+            )
+
+        normalized = _normalize_dashboard_layout(merged)
+        _persist_normalized_layout(conn, dash["id"], user_id, normalized)
+    return normalized
 
 
 def reorder_charts(user_id: int, public_id: str, chart_ids: list[int]) -> list[int] | None:
@@ -854,30 +1132,78 @@ def reorder_charts(user_id: int, public_id: str, chart_ids: list[int]) -> list[i
             return None
 
         existing_rows = conn.execute(
-            "SELECT id FROM charts WHERE dashboard_id = ? AND user_id = ? ORDER BY position ASC, id ASC",
+            "SELECT id, chart_type, grid_w, grid_h FROM charts WHERE dashboard_id = ? AND user_id = ? ORDER BY position ASC, id ASC",
             (dash["id"], user_id),
         ).fetchall()
+        rows_by_id = {row["id"]: row for row in existing_rows}
         existing_ids = [row["id"] for row in existing_rows]
-        existing_set = set(existing_ids)
 
-        requested = [cid for cid in dict.fromkeys(chart_ids) if cid in existing_set]
+        requested = [cid for cid in dict.fromkeys(chart_ids) if cid in rows_by_id]
         requested_set = set(requested)
         ordered_ids = requested + [cid for cid in existing_ids if cid not in requested_set]
 
+        placed: list[dict[str, int]] = []
+        updates = []
+        for position, cid in enumerate(ordered_ids):
+            row = rows_by_id[cid]
+            min_w, min_h = get_chart_min_size(row["chart_type"])
+            w = _clamp_int(row["grid_w"], min_w, config.GRID_COLS)
+            h = _clamp_int(row["grid_h"], min_h, config.GRID_MAX_H)
+            x, y = _find_next_chart_slot(placed, w, h)
+            placed.append({"x": x, "y": y, "w": w, "h": h})
+            updates.append((x, y, w, h, position, cid, dash["id"], user_id))
+
         conn.executemany(
-            "UPDATE charts SET position = ? WHERE id = ? AND dashboard_id = ? AND user_id = ?",
-            [(position, cid, dash["id"], user_id) for position, cid in enumerate(ordered_ids)],
+            """
+            UPDATE charts
+            SET grid_x = ?, grid_y = ?, grid_w = ?, grid_h = ?, position = ?
+            WHERE id = ? AND dashboard_id = ? AND user_id = ?
+            """,
+            updates,
         )
     return ordered_ids
 
 
 def delete_chart(user_id: int, chart_id: int) -> bool:
     with get_app_conn() as conn:
+        row = conn.execute(
+            "SELECT dashboard_id FROM charts WHERE id = ? AND user_id = ?",
+            (chart_id, user_id),
+        ).fetchone()
+        if not row:
+            return False
+        dashboard_internal_id = row["dashboard_id"]
         cur = conn.execute(
             "DELETE FROM charts WHERE id = ? AND user_id = ?",
             (chart_id, user_id),
         )
-    return cur.rowcount > 0
+        if cur.rowcount == 0:
+            return False
+        remaining = conn.execute(
+            """
+            SELECT id, chart_type, grid_x, grid_y, grid_w, grid_h
+            FROM charts
+            WHERE dashboard_id = ? AND user_id = ?
+            ORDER BY position ASC, id ASC
+            """,
+            (dashboard_internal_id, user_id),
+        ).fetchall()
+        if remaining:
+            normalized = _normalize_dashboard_layout(
+                [
+                    {
+                        "chart_id": r["id"],
+                        "chart_type": r["chart_type"],
+                        "x": r["grid_x"],
+                        "y": r["grid_y"],
+                        "w": r["grid_w"],
+                        "h": r["grid_h"],
+                    }
+                    for r in remaining
+                ]
+            )
+            _persist_normalized_layout(conn, dashboard_internal_id, user_id, normalized)
+    return True
 
 
 def get_chart(user_id: int, chart_id: int) -> dict[str, Any] | None:

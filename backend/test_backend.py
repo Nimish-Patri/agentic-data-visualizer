@@ -430,6 +430,10 @@ class BackendTestCase(unittest.TestCase):
             self.assertEqual(board.status_code, 200)
             self.assertEqual(len(board.json()["charts"]), 1)
             self.assertEqual(board.json()["charts"][0]["title"], "Old Line")
+            self.assertEqual(
+                board.json()["charts"][0]["layout"],
+                {"x": 0, "y": 0, "w": config.GRID_DEFAULT_W, "h": config.GRID_DEFAULT_H},
+            )
 
             for chart_type in config.ALLOWED_CHART_TYPES:
                 with self.subTest(chart_type=chart_type):
@@ -573,6 +577,153 @@ class BackendTestCase(unittest.TestCase):
                 },
             ).status_code,
             403,
+        )
+
+    def test_dashboard_layout_persistence_bounds_minimums_and_overlap_prevention(self):
+        owner = self._client_for("sub-owner-lay", "owner-lay@example.com")
+        viewer = self._client_for("sub-viewer-lay", "viewer-lay@example.com")
+        stranger = self._client_for("sub-stranger-lay", "stranger-lay@example.com")
+        board_id = owner.post("/api/dashboards", json={"title": "Layout Board"}).json()["id"]
+        owner.post(f"/api/dashboards/{board_id}/shares", json={"email": "viewer-lay@example.com"})
+
+        def add_chart(title: str, chart_type: str) -> int:
+            resp = owner.post(
+                f"/api/dashboards/{board_id}/charts",
+                json={
+                    "title": title,
+                    "chart_type": chart_type,
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                    "explanation": "",
+                    "data": [{"date": "2017-01-01", "close": 100.0}],
+                },
+            )
+            self.assertEqual(resp.status_code, 201)
+            return resp.json()["id"]
+
+        def assert_layout_invariants(charts: list[dict]):
+            for i, a in enumerate(charts):
+                lay = a["layout"]
+                min_w, min_h = db.get_chart_min_size(a["chart_type"])
+                self.assertGreaterEqual(lay["x"], 0)
+                self.assertGreaterEqual(lay["y"], 0)
+                self.assertGreaterEqual(lay["w"], min_w)
+                self.assertLessEqual(lay["w"], config.GRID_COLS)
+                self.assertGreaterEqual(lay["h"], min_h)
+                self.assertLessEqual(lay["h"], config.GRID_MAX_H)
+                self.assertLessEqual(lay["x"] + lay["w"], config.GRID_COLS)
+                for b in charts[i + 1 :]:
+                    self.assertFalse(db._rects_overlap(lay, b["layout"]))
+
+        c_pie = add_chart("Pie", "pie")
+        c_line = add_chart("Line", "line")
+        c_hbar = add_chart("HBar", "horizontal_bar")
+
+        initial = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(initial)
+        self.assertEqual(initial[0]["layout"], {"x": 0, "y": 0, "w": 6, "h": 8})
+        self.assertEqual(initial[1]["layout"], {"x": 6, "y": 0, "w": 6, "h": 8})
+        self.assertEqual(initial[2]["layout"], {"x": 0, "y": 8, "w": 6, "h": 8})
+
+        # Valid custom resize persists for both owner and shared viewer.
+        save = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": 0, "y": 0, "w": 3, "h": 5},
+                    {"chart_id": c_line, "x": 3, "y": 0, "w": 9, "h": 7},
+                    {"chart_id": c_hbar, "x": 0, "y": 7, "w": 12, "h": 6},
+                ]
+            },
+        )
+        self.assertEqual(save.status_code, 200)
+        owner_charts = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        viewer_charts = viewer.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(owner_charts)
+        self.assertEqual(
+            {c["id"]: c["layout"] for c in owner_charts},
+            {
+                c_pie: {"x": 0, "y": 0, "w": 3, "h": 5},
+                c_line: {"x": 3, "y": 0, "w": 9, "h": 7},
+                c_hbar: {"x": 0, "y": 7, "w": 12, "h": 6},
+            },
+        )
+        self.assertEqual(
+            {c["id"]: c["layout"] for c in viewer_charts},
+            {c["id"]: c["layout"] for c in owner_charts},
+        )
+
+        # Under-minimum, out-of-bounds, and colliding payloads are strictly normalized.
+        malformed = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": -5, "y": -10, "w": 1, "h": 1},
+                    {"chart_id": c_line, "x": 11, "y": 0, "w": 2, "h": 2},
+                    {"chart_id": c_hbar, "x": 0, "y": 0, "w": 50, "h": 999},
+                    {"chart_id": 999999, "x": 0, "y": 0, "w": 6, "h": 8},
+                ]
+            },
+        )
+        self.assertEqual(malformed.status_code, 200)
+        normalized_charts = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(normalized_charts)
+        by_id = {c["id"]: c["layout"] for c in normalized_charts}
+        self.assertEqual((by_id[c_pie]["w"], by_id[c_pie]["h"]), (3, 5))
+        self.assertEqual((by_id[c_line]["w"], by_id[c_line]["h"]), (4, 5))
+        self.assertEqual((by_id[c_hbar]["w"], by_id[c_hbar]["h"]), (12, config.GRID_MAX_H))
+
+        # Switching pie (3x5) side-by-side with line (9x5) to horizontal_bar (min 4x6)
+        # automatically enforces the stricter minimum and prevents overlap.
+        owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": 0, "y": 0, "w": 3, "h": 5},
+                    {"chart_id": c_line, "x": 3, "y": 0, "w": 9, "h": 5},
+                    {"chart_id": c_hbar, "x": 0, "y": 5, "w": 12, "h": 6},
+                ]
+            },
+        )
+        changed = owner.put(
+            f"/api/charts/{c_pie}",
+            json={
+                "title": "Now HBar",
+                "chart_type": "horizontal_bar",
+                "x_key": "date",
+                "y_key": "close",
+                "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                "explanation": "",
+                "data": [{"date": "2017-01-01", "close": 100.0}],
+            },
+        )
+        self.assertEqual(changed.status_code, 200)
+        after_type_change = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(after_type_change)
+
+        # Partial payload preserves omitted charts without overlaps.
+        partial = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+        )
+        self.assertEqual(partial.status_code, 200)
+        assert_layout_invariants(owner.get(f"/api/dashboards/{board_id}").json()["charts"])
+
+        # Permissions: view-only gets 403, stranger gets 404.
+        self.assertEqual(
+            viewer.put(
+                f"/api/dashboards/{board_id}/layout",
+                json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            stranger.put(
+                f"/api/dashboards/{board_id}/layout",
+                json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+            ).status_code,
+            404,
         )
 
 
