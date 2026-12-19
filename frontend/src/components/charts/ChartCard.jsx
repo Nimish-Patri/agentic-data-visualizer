@@ -13,17 +13,13 @@ export default function ChartCard({
   refreshing = false,
   deleting = false,
   editMode = false,
-  dragging = false,
-  dragOver = false,
+  fillHeight = false,
+  isInteracting = false,
+  resizeBadge = null,
   onEdit,
   onChangeType,
   onRefresh,
   onDelete,
-  onDragStart,
-  onDragOver,
-  onDragLeave,
-  onDrop,
-  onDragEnd,
   style,
 }) {
   const [sqlOpen, setSqlOpen] = useState(false);
@@ -31,6 +27,7 @@ export default function ChartCard({
   const activeType = onChangeType
     ? chart.chart_type || 'line'
     : viewType || chart.chart_type || 'line';
+  const showSql = !editMode && sqlOpen;
 
   function handleChangeType(nextType) {
     if (onChangeType) {
@@ -40,44 +37,40 @@ export default function ChartCard({
     }
   }
 
-  function handleCardClick() {
-    if (editMode && onEdit) {
-      onEdit(chart);
-    }
+  function handleCardClick(e) {
+    if (!editMode || !onEdit) return;
+    if (e.target.closest('.rgl-no-drag, .react-resizable-handle, button, a')) return;
+    onEdit(chart);
   }
 
   function handleKeyDown(e) {
-    if (editMode && onEdit && (e.key === 'Enter' || e.key === ' ')) {
+    if (!editMode || !onEdit) return;
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       onEdit(chart);
     }
   }
 
   const editClasses = editMode
-    ? `group cursor-grab border-dashed border-accent/60 transition-[border-color,box-shadow,transform,opacity] duration-150 hover:border-accent hover:ring-2 hover:ring-accent/25 active:cursor-grabbing ${
-        dragging ? 'scale-[0.98] opacity-50' : ''
-      } ${dragOver ? 'ring-2 ring-accent border-accent bg-accent/5' : ''}`
+    ? `group cursor-grab border-dashed border-accent/60 transition-[border-color,box-shadow] duration-150 hover:border-accent hover:ring-2 hover:ring-accent/25 active:cursor-grabbing ${
+        isInteracting ? 'border-accent ring-2 ring-accent/35 shadow-(--shadow-tooltip)' : ''
+      }`
     : '';
 
   return (
     <Pane
-      draggable={editMode}
-      onDragStart={editMode ? onDragStart : undefined}
-      onDragOver={editMode ? onDragOver : undefined}
-      onDragLeave={editMode ? onDragLeave : undefined}
-      onDrop={editMode ? onDrop : undefined}
-      onDragEnd={editMode ? onDragEnd : undefined}
       onClick={handleCardClick}
       onKeyDown={handleKeyDown}
       role={editMode ? 'button' : undefined}
       tabIndex={editMode ? 0 : undefined}
       aria-label={editMode ? `Edit ${chart.title}` : undefined}
-      className={`relative flex flex-col p-6 animate-fade-up ${
-        deleting ? 'pointer-events-none opacity-50' : ''
-      } ${editClasses}`}
+      className={`relative flex flex-col p-5 sm:p-6 ${
+        fillHeight ? 'h-full overflow-hidden' : 'animate-fade-up'
+      } ${deleting ? 'pointer-events-none opacity-50' : ''} ${editClasses}`}
       style={style}
     >
-      <div className="mb-5 flex items-start justify-between gap-4">
+      <div className="mb-4 flex shrink-0 items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           {editMode && (
             <span
@@ -88,11 +81,13 @@ export default function ChartCard({
             </span>
           )}
           <div className="min-w-0">
-            <h2 className="type-title truncate text-ink">{chart.title}</h2>
-            <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <h2 className="type-title truncate text-ink" title={chart.title}>
+              {chart.title}
+            </h2>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
               <Badge tone="neutral">{formatRowCount(chart.data?.length || 0)}</Badge>
               {chart.x_key && chart.y_key && (
-                <span className="font-mono text-xs text-ink-muted">
+                <span className="truncate font-mono text-xs text-ink-muted">
                   {chart.x_key} / {chart.y_key}
                 </span>
               )}
@@ -102,13 +97,19 @@ export default function ChartCard({
 
         {editMode ? (
           onDelete && (
-            <ConfirmButton
-              label="Delete chart"
-              confirmLabel="Confirm delete chart"
-              onConfirm={() => onDelete(chart.id)}
-              disabled={deleting}
-              alwaysDanger
-            />
+            <div
+              className="rgl-no-drag shrink-0"
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+            >
+              <ConfirmButton
+                label="Delete chart"
+                confirmLabel="Confirm delete chart"
+                onConfirm={() => onDelete(chart.id)}
+                disabled={deleting}
+                alwaysDanger
+              />
+            </div>
           )
         ) : (
           <ChartToolbar
@@ -116,7 +117,7 @@ export default function ChartCard({
             onChangeType={handleChangeType}
             onRefresh={onRefresh ? () => onRefresh(chart.id) : undefined}
             refreshing={refreshing}
-            sqlOpen={sqlOpen}
+            sqlOpen={showSql}
             onToggleSql={() => setSqlOpen((prev) => !prev)}
             deleting={deleting}
           />
@@ -124,7 +125,7 @@ export default function ChartCard({
       </div>
 
       <div
-        className={`${refreshing ? 'opacity-60' : ''} ${
+        className={`relative min-h-0 flex-1 w-full ${refreshing ? 'opacity-60' : ''} ${
           editMode ? 'pointer-events-none select-none' : ''
         } transition-opacity duration-200`}
       >
@@ -133,15 +134,33 @@ export default function ChartCard({
           data={chart.data}
           xKey={chart.x_key}
           yKey={chart.y_key}
-          height={320}
+          height={fillHeight ? '100%' : 320}
         />
+
+        {!editMode && fillHeight && (
+          <SqlDrawer sql={chart.sql_query} open={showSql} overlay />
+        )}
       </div>
 
       {chart.explanation && (
-        <p className="mt-4 text-sm leading-relaxed text-ink-muted">{chart.explanation}</p>
+        <p
+          className="mt-3 shrink-0 line-clamp-2 text-sm leading-relaxed text-ink-muted"
+          title={chart.explanation}
+        >
+          {chart.explanation}
+        </p>
       )}
 
-      {!editMode && <SqlDrawer sql={chart.sql_query} open={sqlOpen} />}
+      {!editMode && !fillHeight && <SqlDrawer sql={chart.sql_query} open={showSql} />}
+
+      {resizeBadge && (
+        <div
+          aria-live="polite"
+          className="pointer-events-none absolute bottom-3 right-3 z-20 rounded-md border border-accent/45 bg-surface/95 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-accent shadow-(--shadow-tooltip) backdrop-blur-sm animate-fade-in"
+        >
+          {resizeBadge.w} × {resizeBadge.h}
+        </div>
+      )}
     </Pane>
   );
 }

@@ -112,6 +112,13 @@ export function reorderCharts(dashboardId, chartIds) {
   });
 }
 
+export function updateDashboardLayout(dashboardId, items) {
+  return request(`/api/dashboards/${dashboardId}/layout`, {
+    method: 'PUT',
+    body: JSON.stringify({ items }),
+  });
+}
+
 export function deleteChart(chartId) {
   return request(`/api/charts/${chartId}`, { method: 'DELETE' });
 }

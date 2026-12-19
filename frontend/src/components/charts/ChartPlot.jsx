@@ -48,11 +48,15 @@ export default function ChartPlot({
     Object.prototype.hasOwnProperty.call(data[0], xKey) &&
     Object.prototype.hasOwnProperty.call(data[0], yKey);
 
+  const fillHeight = height === '100%';
+
   if (!hasValidKeys) {
     return (
       <div
-        className="flex w-full min-w-0 flex-col items-center justify-center rounded-lg border border-dashed border-line bg-canvas/60 px-6 text-center"
-        style={{ height }}
+        className={`flex w-full min-w-0 flex-col items-center justify-center rounded-lg border border-dashed border-line bg-canvas/60 px-6 text-center ${
+          fillHeight ? 'h-full min-h-[140px]' : ''
+        }`}
+        style={fillHeight ? undefined : { height }}
       >
         <p className="text-sm font-medium text-ink-muted">No chart data to display</p>
         <p className="mt-1 text-xs text-ink-muted/80">
@@ -345,8 +349,16 @@ export default function ChartPlot({
   };
 
   return (
-    <div className="w-full min-w-0" style={{ height }}>
-      <ResponsiveContainer width="100%" height={height}>
+    <div
+      className={fillHeight ? 'h-full min-h-0 w-full min-w-0' : 'w-full min-w-0'}
+      style={fillHeight ? undefined : { height }}
+    >
+      <ResponsiveContainer
+        width="100%"
+        height={fillHeight ? '100%' : height}
+        minWidth={0}
+        minHeight={fillHeight ? 120 : undefined}
+      >
         {renderChart()}
       </ResponsiveContainer>
     </div>

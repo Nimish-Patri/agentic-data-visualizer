@@ -1,24 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Eye, LineChart, Pencil, Plus, Share2, Users } from 'lucide-react';
+import { verticalCompactor } from 'react-grid-layout';
 import {
   deleteChart,
   getDashboard,
   refreshChart,
-  reorderCharts,
   updateChart,
+  updateDashboardLayout,
 } from '../api';
 import { dashboardAddPath, dashboardChartEditPath, ROUTES } from '../lib/routes';
+import {
+  applyLayoutToCharts,
+  chartsToLayout,
+  GRID_COLS,
+  layoutToPayload,
+} from '../lib/dashboardLayout';
 import WorkspaceLayout from '../components/layout/WorkspaceLayout';
 import PageHeader from '../components/layout/PageHeader';
-import ChartCard from '../components/charts/ChartCard';
+import DashboardGrid from '../components/dashboards/DashboardGrid';
 import ShareModal from '../components/dashboards/ShareModal';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import EmptyState from '../components/ui/EmptyState';
 import ErrorBanner from '../components/ui/ErrorBanner';
 import { ChartCardSkeleton } from '../components/ui/Skeleton';
-import { staggerDelay } from '../lib/format';
 
 export default function Dashboard({ user, onSignOut }) {
   const { dashboardId } = useParams();
@@ -30,8 +36,9 @@ export default function Dashboard({ user, onSignOut }) {
   const [deletingId, setDeletingId] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [editBoardId, setEditBoardId] = useState(null);
-  const [draggedId, setDraggedId] = useState(null);
-  const [dragOverId, setDragOverId] = useState(null);
+  const [chartCounts, setChartCounts] = useState({});
+  const layoutSaveSeqRef = useRef(0);
+  const confirmedChartsRef = useRef([]);
 
   const loading = loadedBoardId !== dashboardId;
   const activeDashboard = loading ? null : dashboard;
@@ -39,15 +46,23 @@ export default function Dashboard({ user, onSignOut }) {
 
   useEffect(() => {
     let active = true;
+    layoutSaveSeqRef.current += 1;
     getDashboard(dashboardId)
       .then((data) => {
         if (!active) return;
+        confirmedChartsRef.current = data.charts || [];
         setDashboard(data);
+        setChartCounts((prev) =>
+          prev[dashboardId] === confirmedChartsRef.current.length
+            ? prev
+            : { ...prev, [dashboardId]: confirmedChartsRef.current.length }
+        );
         setError('');
         setLoadedBoardId(dashboardId);
       })
       .catch((err) => {
         if (!active) return;
+        confirmedChartsRef.current = [];
         setDashboard(null);
         setError(err.message);
         setLoadedBoardId(dashboardId);
@@ -57,84 +72,104 @@ export default function Dashboard({ user, onSignOut }) {
     };
   }, [dashboardId]);
 
-  async function handleChangeType(chart, nextType) {
-    if (nextType === chart.chart_type) return;
-    const prevType = chart.chart_type;
-    setError('');
-    setDashboard((prev) =>
-      prev
-        ? {
-            ...prev,
-            charts: prev.charts.map((c) =>
-              c.id === chart.id ? { ...c, chart_type: nextType } : c
-            ),
-          }
-        : prev
-    );
-    try {
-      const updated = await updateChart(chart.id, {
-        title: chart.title,
-        chart_type: nextType,
-        x_key: chart.x_key,
-        y_key: chart.y_key,
-        sql_query: chart.sql_query,
-        explanation: chart.explanation || '',
-        data: chart.data,
-      });
-      setDashboard((prev) =>
-        prev
-          ? {
-              ...prev,
-              charts: prev.charts.map((c) => (c.id === chart.id ? updated : c)),
-            }
-          : prev
-      );
-    } catch (err) {
+  const handleChangeType = useCallback(
+    async (chart, nextType) => {
+      if (nextType === chart.chart_type) return;
+      const prevType = chart.chart_type;
+      setError('');
       setDashboard((prev) =>
         prev
           ? {
               ...prev,
               charts: prev.charts.map((c) =>
-                c.id === chart.id ? { ...c, chart_type: prevType } : c
+                c.id === chart.id ? { ...c, chart_type: nextType } : c
               ),
             }
           : prev
       );
-      setError(err.message || 'Failed to update chart type.');
-    }
-  }
+      try {
+        const updated = await updateChart(chart.id, {
+          title: chart.title,
+          chart_type: nextType,
+          x_key: chart.x_key,
+          y_key: chart.y_key,
+          sql_query: chart.sql_query,
+          explanation: chart.explanation || '',
+          data: chart.data,
+        });
+        const sizeChanged =
+          updated.layout &&
+          chart.layout &&
+          (updated.layout.w !== chart.layout.w || updated.layout.h !== chart.layout.h);
+        if (sizeChanged) {
+          const fresh = await getDashboard(dashboardId);
+          confirmedChartsRef.current = fresh.charts || [];
+          setDashboard(fresh);
+        } else {
+          setDashboard((prev) => {
+            if (!prev) return prev;
+            const nextCharts = prev.charts.map((c) => (c.id === chart.id ? updated : c));
+            confirmedChartsRef.current = nextCharts;
+            return { ...prev, charts: nextCharts };
+          });
+        }
+      } catch (err) {
+        setDashboard((prev) =>
+          prev
+            ? {
+                ...prev,
+                charts: prev.charts.map((c) =>
+                  c.id === chart.id ? { ...c, chart_type: prevType } : c
+                ),
+              }
+            : prev
+        );
+        setError(err.message || 'Failed to update chart type.');
+      }
+    },
+    [dashboardId]
+  );
 
-  async function handleRefresh(chartId) {
+  const handleRefresh = useCallback(async (chartId) => {
     setRefreshingId(chartId);
     setError('');
     try {
       const updated = await refreshChart(chartId);
-      setDashboard((prev) => ({
-        ...prev,
-        charts: prev.charts.map((c) => (c.id === chartId ? updated : c)),
-      }));
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        const nextCharts = prev.charts.map((c) => (c.id === chartId ? updated : c));
+        confirmedChartsRef.current = nextCharts;
+        return { ...prev, charts: nextCharts };
+      });
     } catch (err) {
       setError(err.message);
     } finally {
       setRefreshingId(null);
     }
-  }
+  }, []);
 
-  async function handleDelete(chartId) {
+  const handleDelete = useCallback(async (chartId) => {
     setDeletingId(chartId);
     setError('');
     try {
       await deleteChart(chartId);
-      setDashboard((prev) => ({
-        ...prev,
-        charts: prev.charts.filter((c) => c.id !== chartId),
-      }));
+      const nextCharts = confirmedChartsRef.current.filter((c) => c.id !== chartId);
+      const compacted = verticalCompactor.compact(chartsToLayout(nextCharts), GRID_COLS);
+      const syncedCharts = applyLayoutToCharts(nextCharts, compacted);
+      confirmedChartsRef.current = syncedCharts;
+      setDashboard((prev) => {
+        if (!prev) return prev;
+        const remaining = prev.charts.filter((c) => c.id !== chartId);
+        const nextCompacted = verticalCompactor.compact(chartsToLayout(remaining), GRID_COLS);
+        return { ...prev, charts: applyLayoutToCharts(remaining, nextCompacted) };
+      });
+      setChartCounts((prev) => ({ ...prev, [dashboardId]: syncedCharts.length }));
     } catch (err) {
       setError(err.message);
     } finally {
       setDeletingId(null);
     }
-  }
+  }, [dashboardId]);
 
   const handleShareCountChange = useCallback((id, shareCount) => {
     setDashboard((prev) =>
@@ -144,62 +179,39 @@ export default function Dashboard({ user, onSignOut }) {
     );
   }, []);
 
-  function handleEditChart(chart) {
-    navigate(dashboardChartEditPath(dashboardId, chart.id), { state: { chart } });
-  }
+  const handleEditChart = useCallback(
+    (chart) => {
+      navigate(dashboardChartEditPath(dashboardId, chart.id), { state: { chart } });
+    },
+    [dashboardId, navigate]
+  );
 
-  function handleDragStart(e, chartId) {
-    setDraggedId(chartId);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', String(chartId));
-  }
-
-  function handleDragOver(e, chartId) {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    if (draggedId !== null && draggedId !== chartId) {
-      setDragOverId(chartId);
-    }
-  }
-
-  function handleDragLeave(chartId) {
-    setDragOverId((prev) => (prev === chartId ? null : prev));
-  }
-
-  async function handleDrop(e, targetId) {
-    e.preventDefault();
-    setDragOverId(null);
-    const rawId = e.dataTransfer.getData('text/plain');
-    const sourceId = draggedId ?? (rawId ? Number(rawId) : null);
-    setDraggedId(null);
-    if (!Number.isFinite(sourceId) || sourceId === targetId || !dashboard) return;
-
-    const prevCharts = dashboard.charts;
-    const fromIndex = prevCharts.findIndex((c) => c.id === sourceId);
-    const toIndex = prevCharts.findIndex((c) => c.id === targetId);
-    if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
-
-    const nextCharts = [...prevCharts];
-    const [moved] = nextCharts.splice(fromIndex, 1);
-    nextCharts.splice(toIndex, 0, moved);
-
-    setError('');
-    setDashboard((prev) => (prev ? { ...prev, charts: nextCharts } : prev));
-    try {
-      await reorderCharts(
-        dashboardId,
-        nextCharts.map((c) => c.id)
+  const handleCommitLayout = useCallback(
+    async (finalLayout) => {
+      const seq = ++layoutSaveSeqRef.current;
+      setError('');
+      setDashboard((prev) =>
+        prev ? { ...prev, charts: applyLayoutToCharts(prev.charts, finalLayout) } : prev
       );
-    } catch (err) {
-      setDashboard((prev) => (prev ? { ...prev, charts: prevCharts } : prev));
-      setError(err.message || 'Failed to save new chart order.');
-    }
-  }
-
-  function handleDragEnd() {
-    setDraggedId(null);
-    setDragOverId(null);
-  }
+      try {
+        const res = await updateDashboardLayout(dashboardId, layoutToPayload(finalLayout));
+        if (seq !== layoutSaveSeqRef.current) return;
+        setDashboard((prev) => {
+          if (!prev) return prev;
+          const synced = applyLayoutToCharts(prev.charts, res.layouts || finalLayout);
+          confirmedChartsRef.current = synced;
+          return { ...prev, charts: synced };
+        });
+      } catch (err) {
+        if (seq !== layoutSaveSeqRef.current) return;
+        setDashboard((prev) =>
+          prev ? { ...prev, charts: confirmedChartsRef.current } : prev
+        );
+        setError(err.message || 'Failed to save dashboard layout.');
+      }
+    },
+    [dashboardId]
+  );
 
   const isOwner = activeDashboard ? activeDashboard.is_owner !== false : false;
   const ownerLabel = activeDashboard?.owner?.name || activeDashboard?.owner?.email || '';
@@ -235,8 +247,6 @@ export default function Dashboard({ user, onSignOut }) {
           size="md"
           onClick={() => {
             setEditBoardId((prev) => (prev === dashboardId ? null : dashboardId));
-            setDraggedId(null);
-            setDragOverId(null);
           }}
           aria-pressed={editMode}
         >
@@ -261,6 +271,7 @@ export default function Dashboard({ user, onSignOut }) {
     <WorkspaceLayout
       user={user}
       onSignOut={onSignOut}
+      chartCounts={chartCounts}
       breadcrumbs={[
         { label: 'Dashboards', to: ROUTES.dashboards },
         { label: activeDashboard ? activeDashboard.title : 'Board' },
@@ -320,31 +331,18 @@ export default function Dashboard({ user, onSignOut }) {
             action={isOwner ? addButton : null}
           />
         ) : (
-          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            {activeDashboard.charts.map((chart, idx) => (
-              <ChartCard
-                key={chart.id}
-                chart={chart}
-                editMode={editMode && isOwner}
-                dragging={draggedId === chart.id}
-                dragOver={dragOverId === chart.id}
-                onEdit={handleEditChart}
-                onDragStart={(e) => handleDragStart(e, chart.id)}
-                onDragOver={(e) => handleDragOver(e, chart.id)}
-                onDragLeave={() => handleDragLeave(chart.id)}
-                onDrop={(e) => handleDrop(e, chart.id)}
-                onDragEnd={handleDragEnd}
-                refreshing={refreshingId === chart.id}
-                deleting={deletingId === chart.id}
-                onChangeType={
-                  isOwner ? (nextType) => handleChangeType(chart, nextType) : undefined
-                }
-                onRefresh={isOwner ? handleRefresh : undefined}
-                onDelete={isOwner ? handleDelete : undefined}
-                style={staggerDelay(idx)}
-              />
-            ))}
-          </div>
+          <DashboardGrid
+            charts={activeDashboard.charts}
+            editMode={editMode}
+            isOwner={isOwner}
+            refreshingId={refreshingId}
+            deletingId={deletingId}
+            onEditChart={handleEditChart}
+            onChangeType={handleChangeType}
+            onRefresh={handleRefresh}
+            onDelete={handleDelete}
+            onCommitLayout={handleCommitLayout}
+          />
         )}
       </main>
 
