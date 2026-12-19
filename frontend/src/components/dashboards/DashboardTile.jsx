@@ -1,14 +1,15 @@
 import { Link } from 'react-router';
-import { Calendar, Eye, LayoutDashboard, Pencil, Share2, Users } from 'lucide-react';
+import { Clock, Eye, LayoutDashboard, Pencil, Share2, Users } from 'lucide-react';
 import { dashboardPath } from '../../lib/routes';
 import Pane from '../ui/Pane';
 import Badge from '../ui/Badge';
 import IconButton from '../ui/IconButton';
 import ConfirmButton from '../ui/ConfirmButton';
-import { formatShortDate } from '../../lib/format';
+import { formatDashboardStatus, formatShortDate } from '../../lib/format';
 
 export default function DashboardTile({
   board,
+  now,
   onShare,
   onEdit,
   onDelete,
@@ -96,16 +97,19 @@ export default function DashboardTile({
           )}
         </div>
         {isOwner ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums text-ink-muted">
-            <Calendar className="h-3.5 w-3.5" />
-            {formatShortDate(board.created_at)}
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 text-xs text-ink-muted"
+            title={formatShortDate(board.updated_at || board.created_at)}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            {formatDashboardStatus(board, now)}
           </span>
         ) : (
           <span
             className="truncate text-xs text-ink-muted"
             title={board.owner?.email ? `Shared by ${board.owner.email}` : undefined}
           >
-            {ownerLabel ? `by ${ownerLabel}` : formatShortDate(board.created_at)}
+            {ownerLabel ? `by ${ownerLabel}` : formatDashboardStatus(board, now)}
           </span>
         )}
       </div>

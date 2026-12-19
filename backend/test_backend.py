@@ -430,6 +430,10 @@ class BackendTestCase(unittest.TestCase):
             self.assertEqual(board.status_code, 200)
             self.assertEqual(len(board.json()["charts"]), 1)
             self.assertEqual(board.json()["charts"][0]["title"], "Old Line")
+            self.assertEqual(
+                board.json()["charts"][0]["layout"],
+                {"x": 0, "y": 0, "w": config.GRID_DEFAULT_W, "h": config.GRID_DEFAULT_H},
+            )
 
             for chart_type in config.ALLOWED_CHART_TYPES:
                 with self.subTest(chart_type=chart_type):
@@ -574,6 +578,292 @@ class BackendTestCase(unittest.TestCase):
             ).status_code,
             403,
         )
+
+    def test_dashboard_layout_persistence_bounds_minimums_and_overlap_prevention(self):
+        owner = self._client_for("sub-owner-lay", "owner-lay@example.com")
+        viewer = self._client_for("sub-viewer-lay", "viewer-lay@example.com")
+        stranger = self._client_for("sub-stranger-lay", "stranger-lay@example.com")
+        board_id = owner.post("/api/dashboards", json={"title": "Layout Board"}).json()["id"]
+        owner.post(f"/api/dashboards/{board_id}/shares", json={"email": "viewer-lay@example.com"})
+
+        def add_chart(title: str, chart_type: str) -> int:
+            resp = owner.post(
+                f"/api/dashboards/{board_id}/charts",
+                json={
+                    "title": title,
+                    "chart_type": chart_type,
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                    "explanation": "",
+                    "data": [{"date": "2017-01-01", "close": 100.0}],
+                },
+            )
+            self.assertEqual(resp.status_code, 201)
+            return resp.json()["id"]
+
+        def assert_layout_invariants(charts: list[dict]):
+            for i, a in enumerate(charts):
+                lay = a["layout"]
+                min_w, min_h = db.get_chart_min_size(a["chart_type"])
+                self.assertGreaterEqual(lay["x"], 0)
+                self.assertGreaterEqual(lay["y"], 0)
+                self.assertGreaterEqual(lay["w"], min_w)
+                self.assertLessEqual(lay["w"], config.GRID_COLS)
+                self.assertGreaterEqual(lay["h"], min_h)
+                self.assertLessEqual(lay["h"], config.GRID_MAX_H)
+                self.assertLessEqual(lay["x"] + lay["w"], config.GRID_COLS)
+                for b in charts[i + 1 :]:
+                    self.assertFalse(db._rects_overlap(lay, b["layout"]))
+
+        c_pie = add_chart("Pie", "pie")
+        c_line = add_chart("Line", "line")
+        c_hbar = add_chart("HBar", "horizontal_bar")
+
+        initial = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(initial)
+        self.assertEqual(initial[0]["layout"], {"x": 0, "y": 0, "w": 6, "h": 8})
+        self.assertEqual(initial[1]["layout"], {"x": 6, "y": 0, "w": 6, "h": 8})
+        self.assertEqual(initial[2]["layout"], {"x": 0, "y": 8, "w": 6, "h": 8})
+
+        # Valid custom resize persists for both owner and shared viewer.
+        save = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": 0, "y": 0, "w": 3, "h": 5},
+                    {"chart_id": c_line, "x": 3, "y": 0, "w": 9, "h": 7},
+                    {"chart_id": c_hbar, "x": 0, "y": 7, "w": 12, "h": 6},
+                ]
+            },
+        )
+        self.assertEqual(save.status_code, 200)
+        owner_charts = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        viewer_charts = viewer.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(owner_charts)
+        self.assertEqual(
+            {c["id"]: c["layout"] for c in owner_charts},
+            {
+                c_pie: {"x": 0, "y": 0, "w": 3, "h": 5},
+                c_line: {"x": 3, "y": 0, "w": 9, "h": 7},
+                c_hbar: {"x": 0, "y": 7, "w": 12, "h": 6},
+            },
+        )
+        self.assertEqual(
+            {c["id"]: c["layout"] for c in viewer_charts},
+            {c["id"]: c["layout"] for c in owner_charts},
+        )
+
+        # Under-minimum, out-of-bounds, and colliding payloads are strictly normalized.
+        malformed = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": -5, "y": -10, "w": 1, "h": 1},
+                    {"chart_id": c_line, "x": 11, "y": 0, "w": 2, "h": 2},
+                    {"chart_id": c_hbar, "x": 0, "y": 0, "w": 50, "h": 999},
+                    {"chart_id": 999999, "x": 0, "y": 0, "w": 6, "h": 8},
+                ]
+            },
+        )
+        self.assertEqual(malformed.status_code, 200)
+        normalized_charts = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(normalized_charts)
+        by_id = {c["id"]: c["layout"] for c in normalized_charts}
+        self.assertEqual((by_id[c_pie]["w"], by_id[c_pie]["h"]), (3, 5))
+        self.assertEqual((by_id[c_line]["w"], by_id[c_line]["h"]), (4, 5))
+        self.assertEqual((by_id[c_hbar]["w"], by_id[c_hbar]["h"]), (12, config.GRID_MAX_H))
+
+        # Switching pie (3x5) side-by-side with line (9x5) to horizontal_bar (min 4x6)
+        # automatically enforces the stricter minimum and prevents overlap.
+        owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={
+                "items": [
+                    {"chart_id": c_pie, "x": 0, "y": 0, "w": 3, "h": 5},
+                    {"chart_id": c_line, "x": 3, "y": 0, "w": 9, "h": 5},
+                    {"chart_id": c_hbar, "x": 0, "y": 5, "w": 12, "h": 6},
+                ]
+            },
+        )
+        changed = owner.put(
+            f"/api/charts/{c_pie}",
+            json={
+                "title": "Now HBar",
+                "chart_type": "horizontal_bar",
+                "x_key": "date",
+                "y_key": "close",
+                "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                "explanation": "",
+                "data": [{"date": "2017-01-01", "close": 100.0}],
+            },
+        )
+        self.assertEqual(changed.status_code, 200)
+        after_type_change = owner.get(f"/api/dashboards/{board_id}").json()["charts"]
+        assert_layout_invariants(after_type_change)
+
+        # Partial payload preserves omitted charts without overlaps.
+        partial = owner.put(
+            f"/api/dashboards/{board_id}/layout",
+            json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+        )
+        self.assertEqual(partial.status_code, 200)
+        assert_layout_invariants(owner.get(f"/api/dashboards/{board_id}").json()["charts"])
+
+        # Permissions: view-only gets 403, stranger gets 404.
+        self.assertEqual(
+            viewer.put(
+                f"/api/dashboards/{board_id}/layout",
+                json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            stranger.put(
+                f"/api/dashboards/{board_id}/layout",
+                json={"items": [{"chart_id": c_line, "x": 0, "y": 0, "w": 6, "h": 6}]},
+            ).status_code,
+            404,
+        )
+
+    def test_dashboard_updated_at_tracking(self):
+        client = self._client_for("sub-ts", "ts@example.com")
+
+        # Fresh dashboard has updated_at = None.
+        created = client.post("/api/dashboards", json={"title": "Fresh Board", "description": "Init"})
+        self.assertEqual(created.status_code, 201)
+        board = created.json()
+        board_id = board["id"]
+        self.assertIsNone(board["updated_at"])
+
+        # Saving identical title and description does not mark it edited.
+        noop = client.patch(f"/api/dashboards/{board_id}", json={"title": "Fresh Board", "description": "Init"})
+        self.assertEqual(noop.status_code, 200)
+        self.assertIsNone(noop.json()["updated_at"])
+
+        # Updating description marks it edited.
+        renamed = client.patch(f"/api/dashboards/{board_id}", json={"title": "Fresh Board", "description": "Updated"})
+        self.assertEqual(renamed.status_code, 200)
+        self.assertIsNotNone(renamed.json()["updated_at"])
+
+        # Reset updated_at to verify chart mutations also touch updated_at.
+        def reset_updated_at():
+            with db.get_app_conn() as conn:
+                conn.execute("UPDATE dashboards SET updated_at = NULL WHERE public_id = ?", (board_id,))
+
+        def get_updated_at():
+            return client.get(f"/api/dashboards/{board_id}").json()["updated_at"]
+
+        def add_chart(title):
+            resp = client.post(
+                f"/api/dashboards/{board_id}/charts",
+                json={
+                    "title": title,
+                    "chart_type": "line",
+                    "x_key": "date",
+                    "y_key": "close",
+                    "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                    "explanation": "",
+                    "data": [{"date": "2017-01-01", "close": 100.0}],
+                },
+            )
+            self.assertEqual(resp.status_code, 201)
+            return resp.json()["id"]
+
+        # Adding charts touches updated_at.
+        reset_updated_at()
+        c1 = add_chart("Chart 1")
+        self.assertIsNotNone(get_updated_at())
+        c2 = add_chart("Chart 2")
+
+        # Updating a chart touches updated_at.
+        reset_updated_at()
+        upd = client.put(
+            f"/api/charts/{c1}",
+            json={
+                "title": "Chart 1 Updated",
+                "chart_type": "bar",
+                "x_key": "date",
+                "y_key": "close",
+                "sql_query": "SELECT date, close FROM prices LIMIT 2",
+                "explanation": "",
+                "data": [{"date": "2017-01-01", "close": 100.0}],
+            },
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertIsNotNone(get_updated_at())
+
+        # No-op reorder does not touch updated_at; real reorder does.
+        reset_updated_at()
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/charts/order", json={"chart_ids": [c1, c2]}).status_code,
+            200,
+        )
+        self.assertIsNone(get_updated_at())
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/charts/order", json={"chart_ids": [c2, c1]}).status_code,
+            200,
+        )
+        self.assertIsNotNone(get_updated_at())
+
+        # Layout change touches updated_at; identical layout does not.
+        current_charts = client.get(f"/api/dashboards/{board_id}").json()["charts"]
+        current_items = [
+            {"chart_id": c["id"], **c["layout"]}
+            for c in current_charts
+        ]
+        reset_updated_at()
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/layout", json={"items": current_items}).status_code,
+            200,
+        )
+        self.assertIsNone(get_updated_at())
+
+        resized_items = [
+            {"chart_id": current_items[0]["chart_id"], "x": 0, "y": 0, "w": 12, "h": 6},
+            current_items[1],
+        ]
+        self.assertEqual(
+            client.put(f"/api/dashboards/{board_id}/layout", json={"items": resized_items}).status_code,
+            200,
+        )
+        self.assertIsNotNone(get_updated_at())
+
+        # Deleting a chart touches updated_at.
+        reset_updated_at()
+        self.assertEqual(client.delete(f"/api/charts/{c2}").status_code, 200)
+        self.assertIsNotNone(get_updated_at())
+
+    def test_dashboards_ordered_by_most_recently_opened(self):
+        owner = self._client_for("sub-order-owner", "order-owner@example.com")
+        viewer_user = db.upsert_user("sub-order-viewer", "order-viewer@example.com", "Viewer", None)
+        viewer = TestClient(main.app, cookies={"session": auth.create_session_token(viewer_user["id"])})
+
+        b1 = owner.post("/api/dashboards", json={"title": "First"}).json()["id"]
+        b2 = owner.post("/api/dashboards", json={"title": "Second"}).json()["id"]
+        b3 = owner.post("/api/dashboards", json={"title": "Third"}).json()["id"]
+
+        # Unopened dashboards default to newest created first.
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b3, b2, b1])
+
+        # Opening an older dashboard moves it to the top without marking it edited.
+        opened = owner.get(f"/api/dashboards/{b1}").json()
+        self.assertIsNone(opened["updated_at"])
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b1, b3, b2])
+
+        # Re-opening another moves that one to the top.
+        owner.get(f"/api/dashboards/{b2}")
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b2, b1, b3])
+
+        # View tracking is per user for shared dashboards.
+        owner.post(f"/api/dashboards/{b3}/shares", json={"email": "order-viewer@example.com"})
+        owner.post(f"/api/dashboards/{b1}/shares", json={"email": "order-viewer@example.com"})
+        self.assertEqual([d["id"] for d in viewer.get("/api/dashboards").json()], [b3, b1])
+
+        viewer.get(f"/api/dashboards/{b1}")
+        self.assertEqual([d["id"] for d in viewer.get("/api/dashboards").json()], [b1, b3])
+        # Owner's order is unaffected by viewer opening b1.
+        self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b2, b1, b3])
 
 
 if __name__ == "__main__":

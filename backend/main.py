@@ -77,6 +77,18 @@ class ChartReorderInput(BaseModel):
     chart_ids: list[int]
 
 
+class ChartLayoutItemInput(BaseModel):
+    chart_id: int
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+class DashboardLayoutInput(BaseModel):
+    items: list[ChartLayoutItemInput]
+
+
 class ChatMessageInput(BaseModel):
     role: Literal["user", "assistant"]
     content: str
@@ -230,6 +242,23 @@ def reorder_charts(
     if ordered_ids is None:
         raise HTTPException(status_code=404, detail="Dashboard not found.")
     return {"ok": True, "chart_ids": ordered_ids}
+
+
+@app.put("/api/dashboards/{dashboard_id}/layout")
+def update_dashboard_layout(
+    dashboard_id: str,
+    payload: DashboardLayoutInput,
+    user: dict = Depends(auth.get_current_user),
+):
+    _require_dashboard_owner(user["id"], dashboard_id)
+    layouts = db.update_dashboard_layout(
+        user["id"],
+        dashboard_id,
+        [item.model_dump() for item in payload.items],
+    )
+    if layouts is None:
+        raise HTTPException(status_code=404, detail="Dashboard not found.")
+    return {"ok": True, "layouts": layouts}
 
 
 @app.get("/api/charts/{chart_id}")

@@ -1,3 +1,18 @@
+const RELATIVE_TIME_BUCKETS = [
+  [60, 'just now'],
+  [2 * 60, 'a minute ago'],
+  [60 * 60, 'a few minutes ago'],
+  [2 * 60 * 60, 'an hour ago'],
+  [24 * 60 * 60, 'a few hours ago'],
+  [2 * 24 * 60 * 60, 'yesterday'],
+  [7 * 24 * 60 * 60, 'a few days ago'],
+  [14 * 24 * 60 * 60, 'last week'],
+  [30 * 24 * 60 * 60, 'a few weeks ago'],
+  [60 * 24 * 60 * 60, 'last month'],
+  [365 * 24 * 60 * 60, 'a few months ago'],
+  [2 * 365 * 24 * 60 * 60, 'last year'],
+];
+
 export function formatShortDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -7,6 +22,24 @@ export function formatShortDate(value) {
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+export function formatRelativeTime(value, now = Date.now()) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const seconds = Math.max(0, Math.floor((now - date.getTime()) / 1000));
+  for (const [limit, label] of RELATIVE_TIME_BUCKETS) {
+    if (seconds < limit) return label;
+  }
+  return 'over a year ago';
+}
+
+export function formatDashboardStatus(board, now = Date.now()) {
+  const isEdited = Boolean(board?.updated_at);
+  const timestamp = isEdited ? board.updated_at : board?.created_at;
+  if (!timestamp) return '—';
+  return `${isEdited ? 'Edited' : 'Created'} ${formatRelativeTime(timestamp, now)}`;
 }
 
 export function formatCompactNumber(value) {
