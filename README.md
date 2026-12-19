@@ -1,6 +1,6 @@
 <div align="center">
 
-# Frameboard
+# Framewise
 
 **Ask a question in plain English. Get back a verified SQL query and an interactive chart.**
 
@@ -18,7 +18,7 @@ Full-stack analytics workspace built over 5 years of historical S&P 500 market d
 
 ## What It Does
 
-Frameboard turns natural-language questions about S&P 500 stock prices into real, executable SQLite queries, runs them against a locked-down read-only database, and renders the results immediately with Recharts. You can inspect or rewrite the SQL by hand, pin charts to custom dashboards, re-run queries to refresh saved data, and share boards with teammates in view-only mode.
+Framewise turns natural-language questions about S&P 500 stock prices into real, executable SQLite queries, runs them against a locked-down read-only database, and renders the results immediately with Recharts. You can inspect or rewrite the SQL by hand, pin charts to custom dashboards, re-run queries to refresh saved data, and share boards with teammates in view-only mode.
 
 | Feature | How It Works |
 | :--- | :--- |
@@ -217,23 +217,23 @@ Stay inside the Always Free tier (`us-central1`, `us-east1`, or `us-west1`, `min
 
 1. Create a Cloud Storage bucket in the same region for `app.db`:
    ```bash
-   gcloud storage buckets create gs://YOUR_FRAMEBOARD_BUCKET --location=us-central1
+   gcloud storage buckets create gs://YOUR_FRAMEWISE_BUCKET --location=us-central1
    ```
 2. Deploy from the repo root (builds with Cloud Build):
    ```bash
-   gcloud run deploy frameboard \
+   gcloud run deploy framewise \
      --source . \
      --region us-central1 \
      --allow-unauthenticated \
      --min-instances 0 \
      --max-instances 1 \
      --memory 512Mi \
-     --add-volume name=appdata,type=cloud-storage,bucket=YOUR_FRAMEBOARD_BUCKET \
+     --add-volume name=appdata,type=cloud-storage,bucket=YOUR_FRAMEWISE_BUCKET \
      --add-volume-mount volume=appdata,mount-path=/data \
      --set-env-vars "COOKIE_SECURE=true,APP_DB_PATH=/data/app.db,LLM_MODEL=gemini-3.8-flash" \
      --set-env-vars "GEMINI_API_KEY=...,GOOGLE_CLIENT_ID=...,GOOGLE_CLIENT_SECRET=...,SESSION_SECRET=..."
    ```
-3. Grab the generated Cloud Run URL (`https://frameboard-xxxx.a.run.app`), update `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` (`<url>/api/auth/google/callback`) on the service, and add that exact redirect URI to your OAuth client in Google Cloud Console.
+3. Grab the generated Cloud Run URL (`https://framewise-xxxx.a.run.app`), update `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` (`<url>/api/auth/google/callback`) on the service, and add that exact redirect URI to your OAuth client in Google Cloud Console.
 
 > For production secrets, prefer **Secret Manager** (`--set-secrets`) over plain `--set-env-vars`. Also set a **$3 billing budget alert** in Cloud Billing.
 

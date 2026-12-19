@@ -70,7 +70,7 @@ export default function Login() {
         >
           Welcome to{' '}
           <span className="bg-linear-to-r from-accent via-emerald-400 to-accent-2 bg-clip-text text-transparent">
-            Frameboard
+            Framewise
           </span>
         </h1>
 
