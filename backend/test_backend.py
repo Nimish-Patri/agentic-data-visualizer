@@ -865,6 +865,48 @@ class BackendTestCase(unittest.TestCase):
         # Owner's order is unaffected by viewer opening b1.
         self.assertEqual([d["id"] for d in owner.get("/api/dashboards").json()], [b2, b1, b3])
 
+    def test_spa_index_injects_absolute_link_preview_meta(self):
+        from fastapi import FastAPI
+
+        static_dir = Path(self.tmpdir.name) / "static"
+        static_dir.mkdir()
+        (static_dir / "index.html").write_text(
+            '<!doctype html><html><head>'
+            '<meta property="og:title" content="Framespace" />'
+            '<meta property="og:image" content="/og-image.png" />'
+            '<meta name="twitter:image" content="/og-image.png" />'
+            '</head><body></body></html>',
+            encoding="utf-8",
+        )
+        (static_dir / "og-image.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+        spa_app = FastAPI()
+        main._mount_frontend_spa(spa_app, static_dir)
+        client = TestClient(spa_app)
+
+        res = client.get(
+            "/dashboards/abc123",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "framespace.example.com"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn('property="og:image" content="https://framespace.example.com/og-image.png"', res.text)
+        self.assertIn('name="twitter:image" content="https://framespace.example.com/og-image.png"', res.text)
+        self.assertIn('property="og:url" content="https://framespace.example.com/dashboards/abc123"', res.text)
+
+        # Static image file is served directly without rewriting.
+        img_res = client.get("/og-image.png")
+        self.assertEqual(img_res.status_code, 200)
+        self.assertEqual(img_res.content, b"\x89PNG\r\n\x1a\n")
+
+        # Invalid forwarded host falls back to configured FRONTEND_URL.
+        bad_res = client.get(
+            '/"onclick="alert(1)',
+            headers={"X-Forwarded-Proto": "javascript", "X-Forwarded-Host": "evil.com/path"},
+        )
+        self.assertEqual(bad_res.status_code, 200)
+        self.assertIn(f'content="{config.FRONTEND_URL}/og-image.png"', bad_res.text)
+        self.assertNotIn('"onclick="', bad_res.text)
+
 
 if __name__ == "__main__":
     unittest.main()
