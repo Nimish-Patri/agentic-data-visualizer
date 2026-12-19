@@ -136,6 +136,95 @@
   }
 }
 
+@keyframes hero-orb-breathe-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.96);
+    opacity: 0.65;
+  }
+  50% {
+    transform: translate3d(10%, 12%, 0) scale(1.24);
+    opacity: 1;
+  }
+}
+
+@keyframes hero-orb-breathe-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.16);
+    opacity: 0.6;
+  }
+  50% {
+    transform: translate3d(-12%, -9%, 0) scale(0.88);
+    opacity: 0.98;
+  }
+}
+
+@keyframes hero-orb-breathe-c {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(9%, -12%, 0) scale(1.22);
+    opacity: 0.95;
+  }
+}
+
+@keyframes hero-wave-breathe-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(0.96);
+  }
+  50% {
+    transform: translate3d(-34px, -28px, 0) scaleY(1.08);
+  }
+}
+
+@keyframes hero-wave-breathe-b {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1.05);
+  }
+  50% {
+    transform: translate3d(36px, 26px, 0) scaleY(0.92);
+  }
+}
+
+.hero-orb-a {
+  animation: hero-orb-breathe-a 8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.hero-orb-b {
+  animation: hero-orb-breathe-b 10s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.hero-orb-c {
+  animation: hero-orb-breathe-c 12s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.hero-wave-a {
+  transform-origin: center;
+  animation: hero-wave-breathe-a 14s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hero-wave-b {
+  transform-origin: center;
+  animation: hero-wave-breathe-b 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.hero-wave-c {
+  transform-origin: center;
+  animation: hero-wave-breathe-a 18s ease-in-out infinite reverse;
+  will-change: transform;
+}
+
 @layer base {
   html {
     background-color: var(--fb-canvas);
