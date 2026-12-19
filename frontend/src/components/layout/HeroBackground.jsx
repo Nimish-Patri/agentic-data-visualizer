@@ -2,21 +2,21 @@ export default function HeroBackground() {
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       <div
-        className="absolute -left-[12%] -top-[18%] h-[68vh] w-[68vw] rounded-full opacity-90 blur-3xl"
+        className="hero-orb-a absolute -left-[12%] -top-[18%] h-[68vh] w-[68vw] rounded-full opacity-90 blur-3xl"
         style={{
           background:
             'radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, rgba(16, 185, 129, 0.06) 45%, transparent 72%)',
         }}
       />
       <div
-        className="absolute -right-[14%] top-[8%] h-[64vh] w-[62vw] rounded-full opacity-85 blur-3xl"
+        className="hero-orb-b absolute -right-[14%] top-[8%] h-[64vh] w-[62vw] rounded-full opacity-85 blur-3xl"
         style={{
           background:
             'radial-gradient(circle, rgba(56, 189, 248, 0.24) 0%, rgba(14, 165, 233, 0.05) 48%, transparent 74%)',
         }}
       />
       <div
-        className="absolute -bottom-[22%] left-[22%] h-[58vh] w-[58vw] rounded-full opacity-75 blur-3xl"
+        className="hero-orb-c absolute -bottom-[22%] left-[22%] h-[58vh] w-[58vw] rounded-full opacity-75 blur-3xl"
         style={{
           background:
             'radial-gradient(circle, rgba(20, 184, 166, 0.22) 0%, rgba(16, 185, 129, 0.04) 52%, transparent 74%)',
@@ -61,21 +61,25 @@ export default function HeroBackground() {
           </linearGradient>
         </defs>
 
+        <g className="hero-wave-a">
+          <path
+            d="M-80 650 C 120 560, 260 710, 460 610 C 660 510, 810 660, 1020 520 C 1200 400, 1340 480, 1540 360 L 1540 940 L -80 940 Z"
+            fill="url(#fb-wave-fill)"
+          />
+          <path
+            d="M-80 650 C 120 560, 260 710, 460 610 C 660 510, 810 660, 1020 520 C 1200 400, 1340 480, 1540 360"
+            stroke="url(#fb-wave-a)"
+            strokeWidth="2.25"
+          />
+        </g>
         <path
-          d="M-80 650 C 120 560, 260 710, 460 610 C 660 510, 810 660, 1020 520 C 1200 400, 1340 480, 1540 360 L 1540 940 L -80 940 Z"
-          fill="url(#fb-wave-fill)"
-        />
-        <path
-          d="M-80 650 C 120 560, 260 710, 460 610 C 660 510, 810 660, 1020 520 C 1200 400, 1340 480, 1540 360"
-          stroke="url(#fb-wave-a)"
-          strokeWidth="2.25"
-        />
-        <path
+          className="hero-wave-b"
           d="M-80 710 C 140 620, 300 760, 500 660 C 700 560, 840 700, 1060 565 C 1240 455, 1360 525, 1540 415"
           stroke="url(#fb-wave-b)"
           strokeWidth="1.5"
         />
         <path
+          className="hero-wave-c"
           d="M-80 590 C 130 500, 280 650, 470 550 C 660 450, 790 590, 990 450 C 1180 320, 1330 410, 1540 290"
           stroke="url(#fb-wave-b)"
           strokeWidth="1.25"
@@ -83,12 +87,14 @@ export default function HeroBackground() {
           opacity="0.7"
         />
         <path
+          className="hero-wave-b"
           d="M-80 230 C 160 320, 320 120, 560 220 C 800 320, 960 110, 1200 185 C 1340 230, 1440 160, 1540 130"
           stroke="url(#fb-wave-a)"
           strokeWidth="1.6"
           opacity="0.65"
         />
         <path
+          className="hero-wave-a"
           d="M-80 175 C 180 265, 340 75, 580 170 C 820 265, 980 60, 1220 135 C 1360 180, 1450 115, 1540 85"
           stroke="url(#fb-wave-b)"
           strokeWidth="1.15"
