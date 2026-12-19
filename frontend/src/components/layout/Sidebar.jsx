@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
 import {
   Eye,
@@ -17,6 +18,82 @@ import Avatar from '../ui/Avatar';
 
 const ROW_BASE =
   'fb-interactive flex h-11 w-full items-center gap-3 overflow-hidden rounded-lg border px-[13px] text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70';
+
+function CreateButtonGradient() {
+  const rawId = useId();
+  const id = rawId.replace(/:/g, '');
+  const strokeA = `${id}-stroke-a`;
+  const strokeB = `${id}-stroke-b`;
+  const strokeC = `${id}-stroke-c`;
+  const blurId = `${id}-blur`;
+
+  return (
+    <svg
+      className="fb-create-squiggle-layer"
+      viewBox="0 0 260 64"
+      preserveAspectRatio="xMidYMid slice"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={strokeA} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="var(--fb-accent-hover)" stopOpacity="0.15" />
+          <stop offset="40%" stopColor="#2DD4BF" stopOpacity="0.72" />
+          <stop offset="85%" stopColor="var(--fb-accent-2)" stopOpacity="0.92" />
+          <stop offset="100%" stopColor="#7DD3FC" stopOpacity="0.6" />
+        </linearGradient>
+        <linearGradient id={strokeB} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="var(--fb-accent-2)" stopOpacity="0.05" />
+          <stop offset="48%" stopColor="#FFFFFF" stopOpacity="0.48" />
+          <stop offset="100%" stopColor="var(--fb-accent-2)" stopOpacity="0.78" />
+        </linearGradient>
+        <linearGradient id={strokeC} x1="15%" y1="100%" x2="95%" y2="0%">
+          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+          <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.52" />
+          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.2" />
+        </linearGradient>
+        <filter id={blurId} x="-15%" y="-30%" width="130%" height="160%">
+          <feGaussianBlur stdDeviation="5" />
+        </filter>
+      </defs>
+
+      <g filter={`url(#${blurId})`} opacity="0.8">
+        <path
+          d="M90 66 C 122 14, 152 64, 188 18 C 216 -18, 240 28, 272 -6"
+          stroke={`url(#${strokeA})`}
+          strokeWidth="22"
+          strokeLinecap="round"
+        />
+      </g>
+
+      <g className="fb-create-ribbon">
+        <path
+          d="M110 70 C 138 18, 166 60, 198 20 C 222 -10, 242 32, 274 0"
+          stroke={`url(#${strokeA})`}
+          strokeWidth="12"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+        <path
+          d="M110 70 C 138 18, 166 60, 198 20 C 222 -10, 242 32, 274 0"
+          stroke={`url(#${strokeC})`}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </g>
+
+      <g className="fb-create-ribbon-alt">
+        <path
+          d="M-12 52 C 18 68, 42 30, 74 44 C 110 60, 134 10, 174 26 C 210 40, 234 -4, 270 14"
+          stroke={`url(#${strokeB})`}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          opacity="0.72"
+        />
+      </g>
+    </svg>
+  );
+}
 
 function SectionHeader({ label, collapsed }) {
   return (
@@ -107,10 +184,11 @@ function SidebarContent({
             onCreateDashboard?.();
           }}
           title={collapsed ? 'Create' : undefined}
-          className="fb-interactive flex h-11 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-lg bg-accent px-[14px] text-sm font-semibold text-accent-ink whitespace-nowrap hover:bg-accent-hover hover:shadow-[0_8px_20px_-8px_rgba(16,185,129,0.55)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+          className="fb-interactive fb-create-btn group flex h-11 w-full cursor-pointer items-center gap-3 overflow-hidden rounded-lg border border-white/25 bg-accent px-[14px] text-sm font-extrabold text-accent-ink whitespace-nowrap hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
         >
-          <Plus className="h-5 w-5 shrink-0" />
-          {!collapsed && <span>Create</span>}
+          <CreateButtonGradient />
+          <Plus className="relative z-10 h-5 w-5 shrink-0 transition-transform duration-200 group-hover:rotate-90" strokeWidth={3} />
+          {!collapsed && <span className="relative z-10 tracking-[0.01em]">Create</span>}
         </button>
       </div>
 
