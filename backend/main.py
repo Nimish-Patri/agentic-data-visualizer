@@ -1,12 +1,13 @@
 from contextlib import asynccontextmanager
+import html
 from pathlib import Path
 import re
 import sqlite3
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 import auth
@@ -383,6 +384,29 @@ def run_query(payload: QueryRequest, _user: dict = Depends(auth.get_current_user
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+_VALID_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:[\]]+$")
+
+
+def _resolve_public_origin(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "").split(",")[0].strip()
+    if proto in ("http", "https") and host and _VALID_HOST_RE.match(host) and host != "testserver":
+        return f"{proto}://{host}"
+    return config.FRONTEND_URL
+
+
+def _render_spa_index(index_html: str, origin: str, full_path: str) -> str:
+    clean_origin = origin.rstrip("/")
+    clean_path = f"/{full_path.lstrip('/')}" if full_path else "/"
+    escaped_image = html.escape(f"{clean_origin}/og-image.png", quote=True)
+    escaped_url = html.escape(f"{clean_origin}{clean_path}", quote=True)
+    rendered = index_html.replace('content="/og-image.png"', f'content="{escaped_image}"')
+    og_url_tag = f'    <meta property="og:url" content="{escaped_url}" />\n'
+    if 'property="og:url"' not in rendered and "</head>" in rendered:
+        rendered = rendered.replace("</head>", f"{og_url_tag}  </head>", 1)
+    return rendered
+
+
 def _mount_frontend_spa(application: FastAPI, static_dir: Path | None) -> None:
     if not static_dir or not static_dir.is_dir():
         return
@@ -390,16 +414,21 @@ def _mount_frontend_spa(application: FastAPI, static_dir: Path | None) -> None:
     index_file = resolved_root / "index.html"
     if not index_file.is_file():
         return
+    index_template = index_file.read_text(encoding="utf-8")
 
     @application.get("/{full_path:path}", include_in_schema=False)
-    def serve_spa(full_path: str):
+    def serve_spa(full_path: str, request: Request):
         if full_path == "api" or full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found.")
         if full_path:
             candidate = (resolved_root / full_path).resolve()
             if candidate.is_relative_to(resolved_root) and candidate.is_file():
                 return FileResponse(candidate)
-        return FileResponse(index_file)
+        origin = _resolve_public_origin(request)
+        return HTMLResponse(
+            content=_render_spa_index(index_template, origin, full_path),
+            headers={"Cache-Control": "no-cache"},
+        )
 
 
 _mount_frontend_spa(app, config.STATIC_DIR)
