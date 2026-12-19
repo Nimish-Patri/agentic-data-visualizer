@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ThemeContext } from './useTheme';
 
-const STORAGE_KEY = 'frameboard-theme';
+const STORAGE_KEY = 'framewise-theme';
 
 function readInitialTheme() {
   try {
